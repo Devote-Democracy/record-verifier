@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://record.devotedemocracy.com/schemas/bound-record-v1.schema.json",
+  "title": "Devote bound record, scheme bound-record-v1",
+  "description": "Two files that are not log entries: a voter's record, read on the voter's own device, and a chain shard, served as a static file next to the log. See SPEC.md section 14.",
+  "$defs": {
+    "hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "b64u": { "type": "string", "pattern": "^[A-Za-z0-9_-]*$" },
+    "salt": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "u32": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+    "name": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,39}$" },
+    "record": {
+      "type": "object",
+      "description": "A voter's record for one stage: the openings of their last ballot's salted commitments, or no ballot. It never holds the chain key.",
+      "required": ["v", "scheme", "manifest", "epoch", "ballot"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "const": 1 },
+        "scheme": { "const": "bound-record-v1" },
+        "manifest": { "type": "integer", "minimum": 0 },
+        "epoch": { "$ref": "#/$defs/u32" },
+        "ballot": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["seq", "fields"],
+              "additionalProperties": false,
+              "properties": {
+                "seq": { "allOf": [{ "$ref": "#/$defs/u32" }, { "minimum": 1 }] },
+                "fields": {
+                  "type": "object",
+                  "description": "Field name to { level: { value, salt } }, the openings of every commitment the ballot carried.",
+                  "required": ["choice"],
+                  "minProperties": 1,
+                  "propertyNames": { "$ref": "#/$defs/name" },
+                  "additionalProperties": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "propertyNames": { "$ref": "#/$defs/name" },
+                    "additionalProperties": {
+                      "type": "object",
+                      "required": ["value", "salt"],
+                      "additionalProperties": false,
+                      "properties": { "value": { "type": ["string", "boolean"] }, "salt": { "$ref": "#/$defs/salt" } }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "shard": {
+      "type": "object",
+      "description": "One shard of a stage's received tree, published at chains/<manifest>/<shard>.json.",
+      "required": ["v", "manifest", "shard", "shardBits", "leaves", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "v": { "const": 1 },
+        "manifest": { "type": "integer", "minimum": 0 },
+        "shard": { "type": "integer", "minimum": 0 },
+        "shardBits": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "leaves": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["slot", "head", "sealed"],
+            "additionalProperties": false,
+            "properties": {
+              "slot": { "$ref": "#/$defs/hex32" },
+              "head": { "$ref": "#/$defs/hex32" },
+              "sealed": { "type": "string", "pattern": "^[A-Za-z0-9_-]{107}$" }
+            }
+          }
+        },
+        "path": { "type": "array", "maxItems": 24, "items": { "$ref": "#/$defs/hex32" } }
+      }
+    }
+  }
+}

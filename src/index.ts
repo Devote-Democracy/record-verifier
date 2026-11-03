@@ -11,6 +11,11 @@ export { commitment, ballotMessage, opensCommitment, signedPayload, verifySigned
 export { validateEnvelope, entryBytes, entryLeafHash, parseEntry, type Envelope, type EntryType } from './envelope.ts'
 export { checkDisclosure, type PublishedRow, type DisclosureViolation } from './disclosure.ts'
 export { recountStage, type LoggedEntry, type StageRecount, type CountTable, type Issue } from './recount.ts'
+export {
+  BOUND_RECORD_SCHEME, MIN_SHARD_LEAVES, deriveChainKey, chainSlot, chainStart, ballotDigest, chainHead, sealView, openView, buildChainLeaf, dummyLeaf,
+  shardOf, maxShardBits, chainShardPath, chainLeafHash, buildReceivedTree, verifyShard, auditReceivedTree, checkBoundRecord, checkReceivedStage, usesBoundRecord,
+  type ReceivedBody, type ChainLeaf, type ChainShard, type BoundRecord, type ChainLink, type ChainView, type ReceivedBallot, type RecordVerdict, type RecordCheck,
+} from './bound.ts'
 
 export { readLog, httpFetcher, parseEntryBundle, buildEntryBundle, entryBundlePath, tileIndexPath, TILE_WIDTH, type Fetcher, type LogSnapshot } from './tiles.ts'
 

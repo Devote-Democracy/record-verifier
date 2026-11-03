@@ -1,0 +1,153 @@
+{
+  "note": "bound-record-v1 vectors (SPEC.md section 14). Regenerate with UPDATE_VECTORS=1 npm test.",
+  "labelSecret": "1111111111111111111111111111111111111111111111111111111111111111",
+  "manifest": 7,
+  "chainKey": "343f4a6d6bcdf24b6960573eeab8be8b821fa712818a57bba06c12ed102146fa",
+  "slot": "2e488da12ce658960f24b55f3a9efb30f0b1016965b1c1902b5b07c1e6b88777",
+  "ballots": [
+    {
+      "epoch": 0,
+      "seq": 1,
+      "commitments": {
+        "choice": {
+          "value": "e4af8381bb0434c24654474c14dc22f5596f69d0485290300455b618d7ebf9f0"
+        },
+        "area": {
+          "constituency": "bbd56b30214cfbcdb8dd3e05e5ebc4613ff3e0aa6b577892b1e8cce36697cab9",
+          "nation": "355fba9ae5d6e16acb3b0bc640b7fc938155233d15ab0e740e75bcfb3cebb73f"
+        }
+      },
+      "openings": {
+        "choice": {
+          "value": {
+            "value": "aye",
+            "salt": "ICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA"
+          }
+        },
+        "area": {
+          "constituency": {
+            "value": "E14000530",
+            "salt": "ISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISE"
+          },
+          "nation": {
+            "value": "E92000001",
+            "salt": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI"
+          }
+        }
+      }
+    },
+    {
+      "epoch": 0,
+      "seq": 2,
+      "commitments": {
+        "choice": {
+          "value": "fa28b91ede5aaf475364317fbfe07aa830702f04a20038e97c3a5152b363b447"
+        },
+        "area": {
+          "constituency": "7e2a5ea389fbe316b984c5db43bf1b0d2574c57484c24ed3b07593a1027bfd35",
+          "nation": "c7d0a36ea38a46f19341be1cc6e129dbbd6442e636e63d3e444ed53d14c79e70"
+        }
+      },
+      "openings": {
+        "choice": {
+          "value": {
+            "value": "no",
+            "salt": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+          }
+        },
+        "area": {
+          "constituency": {
+            "value": "E14000530",
+            "salt": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE"
+          },
+          "nation": {
+            "value": "E92000001",
+            "salt": "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjI"
+          }
+        }
+      }
+    }
+  ],
+  "leaf": {
+    "slot": "2e488da12ce658960f24b55f3a9efb30f0b1016965b1c1902b5b07c1e6b88777",
+    "head": "746102442482a8b234b46bd75d8c49eb3ea1bc26b46b0f5494d88d2eaba8ab37",
+    "sealed": "GQrKjD8_LpNQy1519vfUhgMoTKV5eoWuE3V5BibZIG2KlFY_qzIF0cFLsHO-LLzalXm3UUwkeTuJSDouylODuAIUKcPnK5Y03JYsSz5Oxvg"
+  },
+  "received": {
+    "manifest": 7,
+    "root": "6c9d02d03d3c3513d9fb40aa2081592189c8dfbe2d296d45bcfc27270342dcf6",
+    "shardBits": 1,
+    "leafCount": 4
+  },
+  "shards": [
+    {
+      "v": 1,
+      "manifest": 7,
+      "shard": 0,
+      "shardBits": 1,
+      "leaves": [
+        {
+          "slot": "2e488da12ce658960f24b55f3a9efb30f0b1016965b1c1902b5b07c1e6b88777",
+          "head": "746102442482a8b234b46bd75d8c49eb3ea1bc26b46b0f5494d88d2eaba8ab37",
+          "sealed": "GQrKjD8_LpNQy1519vfUhgMoTKV5eoWuE3V5BibZIG2KlFY_qzIF0cFLsHO-LLzalXm3UUwkeTuJSDouylODuAIUKcPnK5Y03JYsSz5Oxvg"
+        }
+      ],
+      "path": [
+        "2b2ed25996846d668d81975e3f1fc5236588e7bde3f0c9d6a001ede4242f3c2e"
+      ]
+    },
+    {
+      "v": 1,
+      "manifest": 7,
+      "shard": 1,
+      "shardBits": 1,
+      "leaves": [
+        {
+          "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa40",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "sealed": "QEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEA"
+        },
+        {
+          "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa41",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "sealed": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE"
+        },
+        {
+          "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa42",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "sealed": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI"
+        }
+      ],
+      "path": [
+        "8f38c78b4a3b917b9b97da29df3a034494bdbcb6982dd99f4253a0d1b09b21ab"
+      ]
+    }
+  ],
+  "record": {
+    "v": 1,
+    "scheme": "bound-record-v1",
+    "manifest": 7,
+    "epoch": 0,
+    "ballot": {
+      "seq": 2,
+      "fields": {
+        "choice": {
+          "value": {
+            "value": "no",
+            "salt": "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+          }
+        },
+        "area": {
+          "constituency": {
+            "value": "E14000530",
+            "salt": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE"
+          },
+          "nation": {
+            "value": "E92000001",
+            "salt": "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjI"
+          }
+        }
+      }
+    }
+  }
+}

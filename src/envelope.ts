@@ -3,7 +3,7 @@ import { validate } from './validate.generated.ts'
 import { leafHash } from './hash.ts'
 
 /** A log entry. Bodies are typed loosely here; the schema is the authority (SPEC.md section 4). */
-export type EntryType = 'manifest' | 'admission' | 'revocation' | 'ballot' | 'reveal' | 'tally' | 'snapshot' | 'query' | 'audit' | 'appBuild' | 'anchor'
+export type EntryType = 'manifest' | 'admission' | 'revocation' | 'ballot' | 'reveal' | 'tally' | 'snapshot' | 'query' | 'audit' | 'appBuild' | 'anchor' | 'received'
 export type Envelope = { v: 1; type: EntryType; schemes?: Record<string, string | string[]>; body: Record<string, any> }
 
 // Precompiled from schemas/record-v1.schema.json (npm run gen): no eval at runtime, so it works

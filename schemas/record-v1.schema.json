@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "v": { "const": 1 },
-    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor"] },
+    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor", "received"] },
     "schemes": { "$ref": "#/$defs/schemes" },
     "body": { "type": "object" }
   },
@@ -23,7 +23,8 @@
     { "if": { "properties": { "type": { "const": "query" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/query" } } } },
     { "if": { "properties": { "type": { "const": "audit" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/audit" } } } },
     { "if": { "properties": { "type": { "const": "appBuild" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/appBuild" } } } },
-    { "if": { "properties": { "type": { "const": "anchor" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/anchor" } } } }
+    { "if": { "properties": { "type": { "const": "anchor" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/anchor" } } } },
+    { "if": { "properties": { "type": { "const": "received" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/received" } } } }
   ],
   "$defs": {
     "hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
@@ -43,6 +44,7 @@
         "tally": { "type": "string" },
         "disclosure": { "type": "string" },
         "slice": { "type": "string" },
+        "record": { "type": "string" },
         "anchor": { "type": "array", "items": { "type": "string" } },
         "dataStore": { "type": "array", "items": { "type": "string" } }
       }
@@ -290,6 +292,18 @@
         "sha256": { "$ref": "#/$defs/hex32" },
         "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
         "repository": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "received": {
+      "type": "object",
+      "description": "bound-record-v1 (SPEC.md section 14): one root over every voting key's chain head for a stage, over all ballots received, counted or not.",
+      "required": ["manifest", "root", "shardBits", "leafCount"],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": { "$ref": "#/$defs/leafIndex" },
+        "root": { "$ref": "#/$defs/hex32" },
+        "shardBits": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "leafCount": { "type": "integer", "minimum": 0 }
       }
     },
     "anchor": {

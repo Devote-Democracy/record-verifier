@@ -20,6 +20,8 @@ This package is the **specification** of that record ([SPEC.md](SPEC.md)), its *
 | An admission was signed by the stated issuer | `verifySignedBody` |
 | A stage's result: supersession, carry, reveals, totals, tables | `recountStage` |
 | No published group is small enough to identify anyone | `checkDisclosure` (inside `recountStage`) |
+| A `bound-record-v1` stage publishes nothing per ballot and one received root | `checkReceivedStage`, `auditReceivedTree` |
+| Your own ballot was received as your phone recorded it (says "received", never "counted") | `checkBoundRecord` |
 
 Membership proofs (Semaphore v4) are checked through the `verifyProof` option of `recountStage`. A
 ready-made Semaphore verifier module and a command-line tool are coming in the next release.
@@ -40,10 +42,14 @@ console.log(result.totals, result.tallyMatches, result.issues)
 ```bash
 npx record-verify log     --base <tiles URL> --key <log verifier key>
 npx record-verify recount --base <tiles URL> --key <log verifier key> --manifest <leaf index>
+npx record-verify received --base <tiles URL> --key <log verifier key> --manifest <leaf index> --audit
+npx record-verify check    --base <tiles URL> --key <log verifier key> --manifest <leaf index> --record <file> --label-secret-file <file>
 ```
 
 `log` downloads every entry, checks each is canonical and valid and that they hash to the signed
 checkpoint, and lists the stages. `recount` recounts one stage and compares it with the published tally.
+Stages under `bound-record-v1` (SPEC.md section 14) have no rows to recount: `received` checks the stage's
+rules and, with `--audit`, every shard against the root; `check` reads your own record against it.
 
 ## Develop
 
@@ -57,7 +63,7 @@ npm run build      # dist/
 
 Draft 1 of the format, 2026-10-25. Nothing has been published to the log yet. The format may still
 change until the first real vote; after that, changes come as new scheme ids or envelope versions
-(SPEC.md section 12).
+(SPEC.md section 13).
 
 ## Licence
 

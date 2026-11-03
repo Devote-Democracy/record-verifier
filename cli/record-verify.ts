@@ -4,26 +4,38 @@
  *
  *   record-verify log      --base <url> --key <verifier key>
  *   record-verify recount  --base <url> --key <verifier key> --manifest <leaf index>
+ *   record-verify received --base <url> --key <verifier key> --manifest <leaf index> [--audit]
+ *   record-verify check    --base <url> --key <verifier key> --manifest <leaf index> --record <file>
+ *                          (--label-secret-file <file> | --chain-key-file <file>) [--device-epoch <n>]
+ *
+ * recount is for reveal-and-count-v1 stages. A bound-record-v1 stage publishes nothing per ballot:
+ * received checks its rules (and with --audit fetches every shard and checks it against the root),
+ * and check reads your own record against it (SPEC.md section 14). Keep the secret files private.
  *
  * --base is where the log's tiles are served (the record's public bucket or a mirror).
  * --key is the log's published verifier key (name+keyid+base64).
  */
+import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { LOG_ORIGIN, parseVerifierKey, recountStage } from '../src/index.ts'
+import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, usesBoundRecord } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { base: { type: 'string' }, key: { type: 'string' }, manifest: { type: 'string' }, origin: { type: 'string' } },
+  options: {
+    base: { type: 'string' }, key: { type: 'string' }, manifest: { type: 'string' }, origin: { type: 'string' }, audit: { type: 'boolean' },
+    record: { type: 'string' }, 'label-secret-file': { type: 'string' }, 'chain-key-file': { type: 'string' }, 'device-epoch': { type: 'string' },
+  },
 })
 const command = positionals[0]
-if (!command || !values.base || !values.key || !['log', 'recount'].includes(command)) {
-  console.error('usage: record-verify <log|recount> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>]')
+if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check'].includes(command)) {
+  console.error('usage: record-verify <log|recount|received|check> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
   process.exit(2)
 }
 
 const logKey = await parseVerifierKey(values.key)
-const log = await readLog(httpFetcher(values.base), logKey, values.origin ?? LOG_ORIGIN)
+const fetcher = httpFetcher(values.base)
+const log = await readLog(fetcher, logKey, values.origin ?? LOG_ORIGIN)
 console.log(`Checkpoint verified: ${log.checkpoint.origin}, ${log.checkpoint.size} entries; every entry is canonical, valid and hashes to the signed root.`)
 
 if (command === 'log') {
@@ -34,9 +46,43 @@ if (command === 'log') {
     const b = e.envelope.body
     console.log(`  manifest #${e.index}: ${b.legislation.title} · ${b.stage.label} · ${b.opensAt} to ${b.closesAt}`)
   }
+} else if (command === 'received' || command === 'check') {
+  const index = manifestIndex()
+  const { received, issues } = checkReceivedStage(log.entries, index)
+  for (const i of issues) console.log(`  ${i.severity}${i.entry !== undefined ? ` (#${i.entry})` : ''}: ${i.message}`)
+  if (!received) process.exit(1)
+  const fetchShard = async (shard: number) => JSON.parse(new TextDecoder().decode(await fetcher(chainShardPath(index, shard, received.shardBits))))
+  if (command === 'received') {
+    console.log(`Received root ${received.root}: ${received.leafCount} leaves in ${2 ** received.shardBits} shard(s).`)
+    if (values.audit) {
+      const shards = []
+      for (let i = 0; i < 2 ** received.shardBits; i++) shards.push(await fetchShard(i))
+      const problems = await auditReceivedTree(shards, received)
+      console.log(problems.length ? `Audit found problems:\n  ${problems.join('\n  ')}` : 'Audit: every shard hashes to the root and they hold leafCount leaves.')
+      if (problems.length) process.exit(1)
+    }
+    process.exit(issues.some((i) => i.severity === 'error') ? 1 : 0)
+  }
+  const readHex = (path: string) => fromHex(readFileSync(path, 'utf8').trim())
+  let chainKey: Uint8Array
+  if (values['chain-key-file']) chainKey = readHex(values['chain-key-file'])
+  else if (values['label-secret-file']) chainKey = await deriveChainKey(readHex(values['label-secret-file']), index)
+  else { console.error('check needs --label-secret-file or --chain-key-file'); process.exit(2) }
+  if (!values.record) { console.error('check needs --record <file>'); process.exit(2) }
+  const manifest = log.entries.find((e) => e.index === index)!.envelope
+  const shard = await fetchShard(shardOf(await chainSlot(chainKey), received.shardBits))
+  const deviceEpoch = values['device-epoch'] === undefined ? undefined : Number(values['device-epoch'])
+  const r = await checkBoundRecord({ record: JSON.parse(readFileSync(values.record, 'utf8')), chainKey, received, shard, choices: manifest.body.choices, ...(deviceEpoch === undefined ? {} : { deviceEpoch }) })
+  console.log(`${r.verdict}: ${r.reason}`)
+  if (r.choice !== undefined) console.log(`Your record's choice: ${r.choice}`)
+  console.log(`Ballots received from your key this stage: ${r.ballots}`)
+  process.exit(r.pass || r.verdict === 'none' ? 0 : 1)
 } else {
-  const index = Number(values.manifest)
-  if (!Number.isInteger(index)) { console.error('--manifest <leaf index> is required'); process.exit(2) }
+  const index = manifestIndex()
+  if (usesBoundRecord(log.entries.find((e) => e.index === index)?.envelope)) {
+    console.error(`manifest ${index} uses bound-record-v1: nothing is published per ballot, so there are no rows to recount. Use "received" or "check".`)
+    process.exit(2)
+  }
   let verifyProof: ((b: Record<string, any>) => Promise<boolean>) | undefined
   try {
     verifyProof = (await import('../src/semaphore.ts')).verifyBallotProof
@@ -49,4 +95,10 @@ if (command === 'log') {
   console.log('Published tally matches the recount:', r.tallyMatches === null ? 'no tally yet' : r.tallyMatches)
   for (const i of r.issues) console.log(`  ${i.severity}${i.entry !== undefined ? ` (#${i.entry})` : ''}: ${i.message}`)
   process.exit(r.issues.some((i) => i.severity === 'error') ? 1 : 0)
+}
+
+function manifestIndex(): number {
+  const index = Number(values.manifest)
+  if (!values.manifest || !Number.isInteger(index)) { console.error('--manifest <leaf index> is required'); process.exit(2) }
+  return index
 }

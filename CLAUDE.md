@@ -6,5 +6,5 @@
 - It will be **public** (Apache-2.0). Never put anything private in it: no Devote internals, paths,
   keys, URLs of private services, or user data.
 - Keep it dependency-light and browser-safe: WebCrypto only, no Buffer, no Node-only APIs in src/.
-- A change that alters what a valid entry is needs a new envelope `v` or a new scheme id (SPEC.md section 12).
+- A change that alters what a valid entry is needs a new envelope `v` or a new scheme id (SPEC.md section 13).
 - `npm run check` before committing.

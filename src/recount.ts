@@ -36,6 +36,7 @@ export async function recountStage(entries: LoggedEntry[], manifestIndex: number
   const byIndex = new Map(entries.map((e) => [e.index, e.envelope]))
   const manifest = byIndex.get(manifestIndex)
   if (!manifest || manifest.type !== 'manifest') throw new Error(`entry ${manifestIndex} is not a manifest`)
+  if (manifest.schemes?.record === 'bound-record-v1') throw new Error(`manifest ${manifestIndex} uses bound-record-v1: nothing is published per ballot, so there are no rows to recount (use checkReceivedStage)`)
   if (!opts.verifyProof) issues.push({ severity: 'warning', message: 'Membership proofs were not checked (no Semaphore verifier supplied).' })
 
   const stats = { undecryptable: 0 }
@@ -118,6 +119,7 @@ export async function recountStage(entries: LoggedEntry[], manifestIndex: number
     if (!tallyMatches) issues.push({ severity: 'error', entry: tallies.at(-1)!.index, message: 'The published tally does not match the recount.' })
   }
 
+  for (const e of entries) if (e.envelope.type === 'received' && e.envelope.body.manifest === manifestIndex) issues.push({ severity: 'error', entry: e.index, message: 'A received entry names a stage that does not use bound-record-v1.' })
   if (stats.undecryptable) issues.push({ severity: 'warning', message: `${stats.undecryptable} counted ballot(s) were marked undecryptable and count nowhere.` })
   return { manifest: manifestIndex, totals, tables, countedRows: counted.length, carriedRows: carried.length, undecryptable: stats.undecryptable, disclosureViolations, tallyMatches, issues }
 }
