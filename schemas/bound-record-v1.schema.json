@@ -28,10 +28,12 @@
               "additionalProperties": false,
               "properties": {
                 "seq": { "allOf": [{ "$ref": "#/$defs/u32" }, { "minimum": 1 }] },
+                "shareSeed": { "$ref": "#/$defs/salt", "description": "prio3-bound-v1 (SPEC.md 15.3): the 32 bytes every table's shares were derived from, so the reader can re-shard them." },
                 "fields": {
                   "type": "object",
                   "description": "Field name to { level: { value, salt } }, the openings of every commitment the ballot carried.",
                   "required": ["choice"],
+                  "not": { "required": ["shares"] },
                   "minProperties": 1,
                   "propertyNames": { "$ref": "#/$defs/name" },
                   "additionalProperties": {

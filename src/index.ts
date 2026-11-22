@@ -20,3 +20,13 @@ export {
 export { readLog, httpFetcher, parseEntryBundle, buildEntryBundle, entryBundlePath, tileIndexPath, TILE_WIDTH, type Fetcher, type LogSnapshot } from './tiles.ts'
 
 export const LOG_ORIGIN = 'record.devotedemocracy.com/log/v1'
+
+export {
+  TALLY_SCHEME, UNSTATED, MAX_TABLE_CELLS, DEFAULT_MAX_WITHHELD_SHARE, tablePlanOf, disclosureOf, checkTablePlan, samePlan, tableLength, tableVdaf, measurementIndex,
+  tableCtx, shareHash, shardBallot, castShares, checkHalf, recordShares, verifyKey, cselHash, sortSelected, verifierList, verifierListHash, parseVerifierList,
+  finishRole, aggShareHash, groupPasses, publishTally, checkTallyBody, checkTallyStage,
+  type TableFieldLevel, type TableSpec, type TablePlan, type DisclosureParams, type BallotValues, type TableShares, type HalfTable, type Selected, type RoleInit,
+  type Counts, type PublishedTable, type DisclosureReport, type TallyResult, type TallyReceipt, type TallyCommitments, type TallyBody,
+} from './tally.ts'
+export { Prio3Histogram, chunkLengthFor, PRIO3_HISTOGRAM_ID, NONCE_SIZE, VERIFY_KEY_SIZE, type VerifyState } from './prio3/prio3.ts'
+export { turboShake128 } from './prio3/keccak.ts'

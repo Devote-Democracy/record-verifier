@@ -18,7 +18,7 @@
     { "if": { "properties": { "type": { "const": "revocation" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/revocation" } } } },
     { "if": { "properties": { "type": { "const": "ballot" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/ballot" } } } },
     { "if": { "properties": { "type": { "const": "reveal" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/reveal" } } } },
-    { "if": { "properties": { "type": { "const": "tally" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/tally" } } } },
+    { "if": { "properties": { "type": { "const": "tally" } } }, "then": { "properties": { "body": { "if": { "required": ["scheme"] }, "then": { "$ref": "#/$defs/tallyPrio3" }, "else": { "$ref": "#/$defs/tally" } } } } },
     { "if": { "properties": { "type": { "const": "snapshot" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/snapshot" } } } },
     { "if": { "properties": { "type": { "const": "query" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/query" } } } },
     { "if": { "properties": { "type": { "const": "audit" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/audit" } } } },
@@ -100,7 +100,41 @@
             "k": { "type": "integer", "minimum": 2 },
             "l": { "type": "integer", "minimum": 1 },
             "minChoiceSupport": { "type": "integer", "minimum": 1 },
+            "maxWithheldShare": { "type": "number", "minimum": 0, "maximum": 1, "description": "prio3-bound-v1 (SPEC.md 15.6): the most a table may withhold, as a share of the counted ballots, before B publishes it one level coarser. Default 0.1." },
             "ladders": { "type": "object", "description": "Field (or dimension) name to its levels, finest first.", "additionalProperties": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,39}$" } } }
+          }
+        },
+        "tableFields": {
+          "type": "object",
+          "description": "prio3-bound-v1 (SPEC.md 15.1): each table field's ladder, finest level first, with its values and each value's parent one level up.",
+          "propertyNames": { "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,39}$", "not": { "enum": ["choice", "shares"] } },
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["level", "values"],
+              "additionalProperties": false,
+              "properties": {
+                "level": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,39}$" },
+                "values": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 64, "not": { "const": "unstated" } } },
+                "parents": { "type": "array", "items": { "type": "integer", "minimum": 0 } }
+              }
+            }
+          }
+        },
+        "tables": {
+          "type": "array",
+          "description": "prio3-bound-v1 (SPEC.md 15.1): the stage's tables, \"totals\" first; one Prio3Histogram measurement per table.",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "fields"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+              "fields": { "type": "array", "maxItems": 1, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,39}$" } }
+            }
           }
         },
         "dimensions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9-]{0,39}$" } },
@@ -292,6 +326,78 @@
         "sha256": { "$ref": "#/$defs/hex32" },
         "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
         "repository": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "tallyPrio3": {
+      "type": "object",
+      "description": "prio3-bound-v1 (SPEC.md 15.7): a bound-record stage's result, published by B after the three receipts verify.",
+      "required": ["manifest", "scheme", "result", "beacon", "receipts"],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": { "$ref": "#/$defs/leafIndex" },
+        "scheme": { "const": "prio3-bound-v1" },
+        "result": { "enum": ["counted", "none"] },
+        "reason": { "enum": ["flood", "below-k"] },
+        "beacon": { "$ref": "#/$defs/hex32" },
+        "valid": { "type": "integer", "minimum": 0 },
+        "invalid": { "type": "integer", "minimum": 0 },
+        "totals": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } },
+        "tables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "field", "level", "rows"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "field": { "type": "string" },
+              "level": { "type": "string" },
+              "rows": { "type": "array", "items": { "type": "object", "required": ["value", "counts"], "additionalProperties": false, "properties": { "value": { "type": "string" }, "counts": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } } } } },
+              "withheld": { "type": "object", "required": ["rows", "counts"], "additionalProperties": false, "properties": { "rows": { "type": "integer", "minimum": 1 }, "counts": { "type": "object", "additionalProperties": { "type": "integer", "minimum": 0 } } } }
+            }
+          }
+        },
+        "disclosureReport": {
+          "type": "object",
+          "required": ["k", "l", "minChoiceSupport", "maxWithheldShare", "counted", "tables"],
+          "additionalProperties": false,
+          "properties": {
+            "k": { "type": "integer" },
+            "l": { "type": "integer" },
+            "minChoiceSupport": { "type": "integer" },
+            "maxWithheldShare": { "type": "number" },
+            "counted": { "type": "integer", "minimum": 0 },
+            "tables": { "type": "array", "items": { "type": "object", "required": ["id", "level", "groupsWithheld", "rowsWithheld"], "additionalProperties": false, "properties": { "id": { "type": "string" }, "level": { "type": "string" }, "groupsWithheld": { "type": "integer", "minimum": 0 }, "rowsWithheld": { "type": "integer", "minimum": 0 } } } }
+          }
+        },
+        "marginals": { "enum": ["ok", "mismatch"] },
+        "commitments": {
+          "type": "object",
+          "required": ["csel", "verifyA", "verifyB", "ta", "tb"],
+          "additionalProperties": false,
+          "properties": {
+            "csel": { "$ref": "#/$defs/hex32" },
+            "verifyA": { "$ref": "#/$defs/hex32" },
+            "verifyB": { "$ref": "#/$defs/hex32" },
+            "ta": { "type": "object", "additionalProperties": { "$ref": "#/$defs/hex32" } },
+            "tb": { "type": "object", "additionalProperties": { "$ref": "#/$defs/hex32" } }
+          }
+        },
+        "receipts": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["role", "imageId", "uri", "sha256"],
+            "additionalProperties": false,
+            "properties": {
+              "role": { "enum": ["selection", "aggregation", "publish"] },
+              "imageId": { "$ref": "#/$defs/hex32" },
+              "uri": { "type": "string", "maxLength": 500 },
+              "sha256": { "$ref": "#/$defs/hex32" }
+            }
+          }
+        }
       }
     },
     "received": {

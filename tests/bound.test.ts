@@ -255,7 +255,7 @@ test('audit: all shards hash to the root and hold leafCount leaves', async () =>
 
 // Stage rules and the log.
 
-const boundManifest = (tally = 'prio3-split-v1'): Envelope => ({
+const boundManifest = (tally = 'prio3-bound-v1'): Envelope => ({
   v: 1,
   type: 'manifest',
   schemes: { admission: 'devote-issued-v1', encryption: 'hpke-xwing-v1', tally, record: 'bound-record-v1' },

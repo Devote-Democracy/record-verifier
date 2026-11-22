@@ -5,6 +5,7 @@ import type { Envelope } from './envelope.ts'
 import { leafHash, sha256 } from './hash.ts'
 import { inclusionProof, rootHash, verifyInclusion } from './merkle.ts'
 import type { Issue, LoggedEntry } from './recount.ts'
+import { recordShares, type TablePlan } from './tally.ts'
 import { validateBoundRecord, validateChainShard } from './validate-bound.generated.ts'
 
 /**
@@ -33,7 +34,7 @@ export type BoundRecord = {
   scheme: typeof BOUND_RECORD_SCHEME
   manifest: number
   epoch: number
-  ballot: null | { seq: number; fields: Record<string, Record<string, { value: FieldValue; salt: string }>> }
+  ballot: null | { seq: number; shareSeed?: string; fields: Record<string, Record<string, { value: FieldValue; salt: string }>> }
 }
 
 /** One link of a chain, as hashed. `coercionNote` is true once any ballot so far was cast in coercion mode. */
@@ -222,9 +223,11 @@ export type RecordCheck = { verdict: RecordVerdict; pass: boolean; ballots: numb
 /**
  * Checks a voter's record. `chainKey` MUST come from the reader's own key material (the label
  * secret), never from the record or from the app being checked. `deviceEpoch` is the reading
- * device's key epoch, if it knows it. Throws if the shard doesn't verify: no answer is possible then.
+ * device's key epoch, if it knows it. `plan` is the stage's table plan when its tally is `prio3-bound-v1`
+ * (SPEC.md section 15): the reader then re-shards the ballot from the record's shareSeed, so a phone that sent
+ * shares of anything but the record's values fails. Throws if the shard doesn't verify: no answer is possible then.
  */
-export async function checkBoundRecord(input: { record: unknown; chainKey: Uint8Array; received: ReceivedBody; shard: unknown; deviceEpoch?: number; choices?: string[] }): Promise<RecordCheck> {
+export async function checkBoundRecord(input: { record: unknown; chainKey: Uint8Array; received: ReceivedBody; shard: unknown; deviceEpoch?: number; choices?: string[]; plan?: TablePlan }): Promise<RecordCheck> {
   const { chainKey, received } = input
   const fail = (reason: string, ballots = 0): RecordCheck => ({ verdict: 'fail', pass: false, ballots, reason })
   const stale = (ballots: number): RecordCheck => ({ verdict: 'stale', pass: false, ballots, reason: 'This record is from an older key, so it cannot be confirmed.' })
@@ -258,6 +261,15 @@ export async function checkBoundRecord(input: { record: unknown; chainKey: Uint8
     for (const [level, o] of Object.entries(levels)) {
       commitments[field]![level] = await commitment(field, level, o.value, fromBase64Url(o.salt))
       fields[field]![level] = o.value
+    }
+  }
+  if (input.plan) {
+    if (!record.ballot.shareSeed) return fail("The record has no share seed, which this stage's tally needs.", view.n)
+    if ('shares' in record.ballot.fields) return fail('The record opens a field named "shares", which is reserved.', view.n)
+    try {
+      commitments.shares = await recordShares(input.plan, record.manifest, record.ballot.shareSeed, fields)
+    } catch {
+      return fail("The record's choice is missing or not one of the stage's choices.", view.n)
     }
   }
   const head = await chainHead(view.prev, { n: view.n, epoch: view.epoch, seq: view.seq, ballot: await ballotDigest(commitments), late: view.late, coercionNote: view.coercionNote })

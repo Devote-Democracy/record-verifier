@@ -7,17 +7,20 @@
  *   record-verify received --base <url> --key <verifier key> --manifest <leaf index> [--audit]
  *   record-verify check    --base <url> --key <verifier key> --manifest <leaf index> --record <file>
  *                          (--label-secret-file <file> | --chain-key-file <file>) [--device-epoch <n>]
+ *   record-verify tally    --base <url> --key <verifier key> --manifest <leaf index>
  *
  * recount is for reveal-and-count-v1 stages. A bound-record-v1 stage publishes nothing per ballot:
  * received checks its rules (and with --audit fetches every shard and checks it against the root),
  * and check reads your own record against it (SPEC.md section 14). Keep the secret files private.
+ * tally checks a prio3-bound-v1 stage's published result against its table plan and the disclosure rules
+ * (SPEC.md section 15); its proofs need a RISC Zero verifier, which this tool doesn't include.
  *
  * --base is where the log's tiles are served (the record's public bucket or a mirror).
  * --key is the log's published verifier key (name+keyid+base64).
  */
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, usesBoundRecord } from '../src/index.ts'
+import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, TALLY_SCHEME, usesBoundRecord } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
@@ -28,8 +31,8 @@ const { positionals, values } = parseArgs({
   },
 })
 const command = positionals[0]
-if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check'].includes(command)) {
-  console.error('usage: record-verify <log|recount|received|check> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
+if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check', 'tally'].includes(command)) {
+  console.error('usage: record-verify <log|recount|received|check|tally> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
   process.exit(2)
 }
 
@@ -46,6 +49,12 @@ if (command === 'log') {
     const b = e.envelope.body
     console.log(`  manifest #${e.index}: ${b.legislation.title} · ${b.stage.label} · ${b.opensAt} to ${b.closesAt}`)
   }
+} else if (command === 'tally') {
+  const { tally, issues } = checkTallyStage(log.entries, manifestIndex())
+  for (const i of issues) console.log(`  ${i.severity}${i.entry !== undefined ? ` (#${i.entry})` : ''}: ${i.message}`)
+  if (tally?.result === 'counted') console.log(`Counted: ${tally.valid} valid, ${tally.invalid} invalid. Totals: ${JSON.stringify(tally.totals)}. Marginals: ${tally.marginals}.`)
+  else if (tally) console.log(`No result: ${tally.reason}.`)
+  process.exit(issues.some((i) => i.severity === 'error') ? 1 : 0)
 } else if (command === 'received' || command === 'check') {
   const index = manifestIndex()
   const { received, issues } = checkReceivedStage(log.entries, index)
@@ -72,7 +81,8 @@ if (command === 'log') {
   const manifest = log.entries.find((e) => e.index === index)!.envelope
   const shard = await fetchShard(shardOf(await chainSlot(chainKey), received.shardBits))
   const deviceEpoch = values['device-epoch'] === undefined ? undefined : Number(values['device-epoch'])
-  const r = await checkBoundRecord({ record: JSON.parse(readFileSync(values.record, 'utf8')), chainKey, received, shard, choices: manifest.body.choices, ...(deviceEpoch === undefined ? {} : { deviceEpoch }) })
+  const plan = manifest.schemes?.tally === TALLY_SCHEME ? tablePlanOf(manifest) : null
+  const r = await checkBoundRecord({ record: JSON.parse(readFileSync(values.record, 'utf8')), chainKey, received, shard, choices: manifest.body.choices, ...(plan ? { plan } : {}), ...(deviceEpoch === undefined ? {} : { deviceEpoch }) })
   console.log(`${r.verdict}: ${r.reason}`)
   if (r.choice !== undefined) console.log(`Your record's choice: ${r.choice}`)
   console.log(`Ballots received from your key this stage: ${r.ballots}`)

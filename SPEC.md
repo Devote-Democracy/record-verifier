@@ -1,7 +1,8 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 3**, 2026-11-03. Draft 3 adds the bound record (`bound-record-v1`, section 14) for new
-stages; earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
+Status: **draft 4**, 2026-11-22. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+stages; draft 4 adds its tally (`prio3-bound-v1`, section 15), pending the external cryptography review.
+Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
 
@@ -89,6 +90,7 @@ ciphertexts, signatures), as each schema field says.
 | encryption | `hpke-xwing-v1` | HPKE with the X-Wing hybrid KEM (X25519 + ML-KEM-768), HKDF-SHA256, AES-256-GCM |
 | transport | `ohttp-v1` | Oblivious HTTP relay with random send delays (not checkable from the record; stated for transparency) |
 | tally | `reveal-and-count-v1` | Section 9. Stages that use `bound-record-v1` MUST NOT use it |
+| tally | `prio3-bound-v1` | Section 15: Prio3Histogram shares counted by two aggregators, with proofs. Only with `bound-record-v1` |
 | record | `bound-record-v1` | Section 14: per-key ballot chains, one received root, and the voter's bound record |
 | disclosure | `sdc-kl-v1` | Section 10 |
 | slice | `confidential-space-dp-v1` | Live slices from an attested Google Confidential Space workload, minimum group size plus differential-privacy noise |
@@ -98,9 +100,8 @@ ciphertexts, signatures), as each schema field says.
 A new approach is a new scheme id. Entries under older ids stay verifiable by the rules for those ids.
 
 A manifest without a `record` port is a `reveal-and-count-v1` stage, read by sections 6 to 10 as before.
-The tally scheme that goes with `bound-record-v1` (additive shares counted by two separate services,
-with published proofs) is not specified yet. Until it is, a verifier reports that stage's tally scheme
-as unknown, as section 4 requires.
+The tally scheme of `bound-record-v1` stages is `prio3-bound-v1` (section 15). A verifier reports any
+other tally scheme on such a stage as unknown, as section 4 requires.
 
 ## 5a. What is voted on
 
@@ -447,12 +448,15 @@ unchanged by it. The format has no field for whether a value is covered, and a r
 
 ```json
 { "v": 1, "scheme": "bound-record-v1", "manifest": <leaf index>, "epoch": <key epoch>,
-  "ballot": null | { "seq": <sequence>, "fields": { <field>: { <level>: { "value": ..., "salt": <base64url> } } } } }
+  "ballot": null | { "seq": <sequence>, "shareSeed"?: <base64url>,
+                     "fields": { <field>: { <level>: { "value": ..., "salt": <base64url> } } } } }
 ```
 
 - `ballot` is the last ballot the device sent in the stage, with the openings of **every** commitment it
   carried, or `null` if it sent none. A carried stage's record has `ballot: null`.
 - `epoch` is the key epoch of that ballot, or, with no ballot, of the key that wrote the record.
+- `shareSeed` is present when the stage's tally is `prio3-bound-v1`: the 32 bytes the ballot's tally
+  shares were derived from (15.3). No field may be named `shares`.
 - Schema: `schemas/bound-record-v1.schema.json#/$defs/record`.
 
 ### 14.7 Reading a record
@@ -468,7 +472,8 @@ key epoch.
 3. Open the view. If it doesn't open, **fail**. Let `current = max(keyEpoch, deviceEpoch)`.
 4. A record with no ballot reads **stale** if `record.epoch < current`, else **fail**: ballots were
    received that the record doesn't show.
-5. Recompute every commitment from the record's openings, then `ballotDigest`, then
+5. Recompute every commitment from the record's openings; under `prio3-bound-v1`, also the `shares`
+   commitment from `shareSeed` (15.4), and **fail** if there is no `shareSeed`. Then `ballotDigest`, then
    `head_n` from the view's `head_{n-1}`, `n`, `epoch`, `seq`, `late` and `coercionNote`. If `n = 1`, the
    view's `head_{n-1}` MUST be `head_0`. The record is the **last ballot** only if this equals the leaf's
    `head` and the record's `epoch` and `seq` equal the view's.
@@ -530,6 +535,217 @@ secret from somewhere other than that app.
 - That the selection service built the chains honestly. The service runs attested code, and the tally
   scheme's proofs must tie what counted to what was received.
 
+## 15. The tally of bound records (`prio3-bound-v1`)
+
+A `bound-record-v1` stage publishes nothing per ballot. Its result comes from two aggregators, neither of
+which sees a choice:
+- **A** receives one share of each ballot together with its metadata. It selects which ballot of each label
+  counts, and it is Prio3's Leader.
+- **B** receives the other share and nothing that names a label. It is Prio3's Helper, and it publishes the
+  result under the disclosure rules.
+
+Three proofs tie every published number to public inputs. Status: draft, pending the external cryptography
+review. Nothing below may be deployed before that review.
+
+**Prio3.** The scheme uses Prio3Histogram of draft-irtf-cfrg-vdaf-22 (August 2026), pinned with its test
+vectors:
+- Field128, XofTurboShake128, one proof, `SHARES` = 2;
+- A is aggregator 0 and B is aggregator 1;
+- messages are encoded as in the draft's section 7.2.7, and the draft's names are used below (verifier
+  share, verifier message).
+
+Any later draft or RFC is a new scheme id. The draft's vectors pass in this package's tests.
+
+### 15.1 The table plan
+
+A manifest under this scheme MUST declare its tables:
+
+```json
+"tableFields": { "area": [ { "level": "constituency", "values": ["E14000530", …], "parents": [0, …] },
+                           { "level": "region", "values": [ … ], "parents": [ … ] },
+                           { "level": "nation", "values": [ … ] } ] },
+"tables": [ { "id": "totals", "fields": [] }, { "id": "area", "fields": ["area"] } ]
+```
+
+The plan's rules:
+- **Fields.** Each entry of `tableFields` gives a field's ladder, finest level first. Its levels MUST equal
+  `disclosure.ladders[field]`, in order.
+- **Values and parents.** Each level lists its values without repeats. `parents[i]` is the index of value
+  `i`'s parent one level up. The last level has no `parents`.
+- **Reserved names.** `unstated` is reserved: it is never a value, and every field has it implicitly, at
+  every level. No table field may be named `choice` or `shares`.
+- **Tables.**
+  - `tables[0]` MUST be `{ "id": "totals", "fields": [] }`.
+  - Every other table has exactly one field. Tables over several fields need a differencing audit across
+    tables, which is left to a later scheme.
+  - Table ids match `^[a-z][a-z0-9-]{0,31}$` and are unique.
+- **Size.** A table has `length = |choices| × Π (|values at its field's finest level| + 1)` cells. That MUST
+  be at most 65,536.
+- **Carries.** A stage MUST have the same `choices`, `tableFields` and `tables` as every stage it carries from
+  (`carryFrom`). Otherwise a carried ballot couldn't count.
+- **Withholding limit.** `disclosure.maxWithheldShare` (default 0.1) is the most a table may withhold, as a
+  share of the counted ballots, before B publishes it one level coarser (15.6).
+
+### 15.2 Measurements
+
+A ballot gives one measurement per table: the mixed-radix index
+`choice × Π(nᵢ + 1) + v₁ × Π_{j>1}(nⱼ + 1) + … + vₖ`, where:
+- `choice` is the index of the ballot's choice in `choices`;
+- `vᵢ` is the index of the ballot's value of field `i` at its finest level, or `nᵢ` (unstated) when the
+  ballot has no such value or one that isn't listed.
+
+Each table is a Prio3Histogram with that `length`, and with `chunk_length = ⌈√length⌉`.
+
+### 15.3 Casting
+
+For each ballot the phone draws a fresh 32-byte `shareSeed`. For each table `t` (UTF-8 id) it derives:
+```
+nonce_t = HKDF-SHA256(IKM = shareSeed, salt = empty, info = "devote-record/nonce/v1" || 0x00 || t, L = 16)
+rand_t  = HKDF-SHA256(IKM = shareSeed, salt = empty, info = "devote-record/rand/v1"  || 0x00 || t, L = 128)
+ctx_t   = "devote-record/tally/v1" || 0x00 || JCS(manifest leaf index) || 0x00 || t
+(P_t, [S_A, S_B]) = Prio3Histogram.shard(ctx_t, measurement_t, nonce_t, rand_t)
+hA_t = SHA-256("devote-record/share-a/v1" || 0x00 || nonce_t || P_t || S_A)
+hB_t = SHA-256("devote-record/share-b/v1" || 0x00 || nonce_t || P_t || S_B)
+```
+
+What the phone sends, and what each aggregator checks:
+- **The commitments.** The ballot's commitments (14.2) gain `"shares": { t: hex(hA_t || hB_t) }` for every
+  table. Its chain link, and so the `received` root, binds them.
+- **A's half** carries the metadata, the commitments, and each table's `nonce_t`, `P_t` and `S_A`.
+- **B's half** carries only the commitments, and each table's `nonce_t`, `P_t` and `S_B`.
+- **The record.** The voter's record gains `shareSeed` (14.6).
+- **Checks on arrival.** Each aggregator checks its own hashes as each half arrives. A half whose hashes or
+  encodings fail is **malformed**: the ballot never counts.
+
+`shareSeed` sits inside the real record. That record is released only under the stage's release rules, which
+are unchanged. It tells whoever holds the record nothing its choice and fields don't.
+
+### 15.4 Reading a record
+
+Under this scheme the reader adds one step to 14.7 step 5:
+1. It recomputes each table's measurement from the record's choice and field openings.
+2. It re-shards each table from `shareSeed` as in 15.3.
+3. It puts the resulting `shares` into the commitments before computing `ballotDigest`.
+
+A phone that sent shares of another choice or other values, while recording the true ones, then fails exactly
+as one that committed to another choice does.
+
+### 15.5 Verification at T
+
+**Selection.** After intake closes, A selects at most one ballot per label for the stage, by the rules of the
+vote design, which the selection receipt proves. Each selected ballot is either:
+- a ballot received in this stage; or
+- a **carry**: a ballot cast in an earlier stage of the bill, counted with the shares it was cast with.
+
+The selected list is `C_sel`: entries `{ "stage": <leaf index of the stage it was cast in>, "ballot":
+<ballotDigest> }`, sorted by `ballot`, with no ballot twice. Only its hash is published:
+`csel = SHA-256("devote-record/csel/v1" || 0x00 || JCS(C_sel))`. A stage flooded beyond its extension has no
+selection and no result, and its last live ballots still carry into the next stage.
+
+**The verify key.** The stage's `beacon` is the 32-byte value its hidden cutoff T was drawn from. It is
+published in the `tally` entry. How it is computed from public randomness, and how that is checked, belong
+to the cutoff's own rules. Each table's verify key is
+```
+vk_t = HKDF-SHA256(IKM = beacon, salt = empty, info = "devote-record/verify-key/v1" || 0x00 || JCS(manifest leaf index) || 0x00 || t, L = 32)
+```
+Every ballot is verified with the key and `ctx_t` of the stage it was cast in, carries included. Nobody knows
+`vk_t` before every counted ballot of that stage was sent. That is what Prio3's robustness needs.
+
+**Verification.**
+1. **Verifier lists.** Each aggregator runs `verify_init` on every selected ballot, in `C_sel` order and plan
+   order. Its verifier list holds, for each ballot and table, `0x01 || verifier share`, or `0x00` where its
+   half is malformed or doesn't decode. It publishes `verifyA = SHA-256("devote-record/verify-a/v1" || 0x00 ||
+   list)` (B: `verify-b`), and the two exchange lists.
+2. **Validity.** A ballot is **valid** only when, in every table:
+   - both entries are present;
+   - `verifier_shares_to_message` accepts;
+   - each aggregator's corrected joint randomness seed equals the verifier message.
+
+   Both aggregators compute this from the public share and the two lists, so they agree. Every other selected
+   ballot is **invalid**: it counts nowhere, and the tally reports how many there were.
+3. **Sums.** Each aggregator sums its output shares over the valid ballots, per table, into `TA_t` and `TB_t`.
+   It publishes `SHA-256("devote-record/agg-a/v1" || 0x00 || t || 0x00 || encoded TA_t)` (B: `agg-b`).
+
+### 15.6 Combining and publishing
+
+**The sum.** `TA_t + TB_t` is every cell of table `t`, small ones included, so neither is published. A sends
+`TA_t` to B, sealed to B. B adds them.
+
+**Marginals.** Every table sums to the valid ballots. `marginals` is `ok` when every table's per-choice sums
+equal `totals`, and `mismatch` otherwise. Per-table measurements let a bad phone put one choice in `totals`
+and another in a table. It can't add a vote, but it shows as this alarm.
+
+**Below k.** With fewer than `k` valid ballots, the stage publishes no totals and no tables (`result: none`,
+`reason: below-k`).
+
+**Table disclosure (`sdc-kl-v1`).** A **group** is one value of a table's field at the published level, with
+its count per choice. It **passes** when it has at least `k` ballots, and either holds every valid ballot,
+or shows at least `l` choices with at least `minChoiceSupport` behind each. For each table, B takes the
+levels finest first. At each level:
+1. **Primary.** Groups that fail are withheld. Empty groups are neither published nor counted as withheld.
+2. **Secondary.** The **remainder**, the sum of the withheld groups, is derivable as totals minus what is
+   published, so it must pass too. While it doesn't, B also withholds the smallest published group (ties: the
+   earlier value).
+3. **The level.** B publishes at the first level whose remainder holds at most
+   `floor(maxWithheldShare × valid)` ballots, or else at the coarsest level.
+
+The published rows are the passing groups in value order (`unstated` last). The remainder is published as
+`withheld` when it isn't empty.
+
+Two things this scheme does not yet audit: differencing between stages of a bill, and tables over several
+fields (which 15.1 forbids). Both are open questions for the review.
+
+### 15.7 The `tally` entry
+
+One per stage, after its `received` entry. Schema: `tallyPrio3` in `schemas/record-v1.schema.json`.
+```json
+{ "manifest": <leaf index>, "scheme": "prio3-bound-v1", "result": "counted" | "none", "reason"?: "flood" | "below-k",
+  "beacon": <hex>, "valid"?: <n>, "invalid"?: <n>, "totals"?: { <choice>: <n> },
+  "tables"?: [ { "id", "field", "level", "rows": [ { "value", "counts" } ], "withheld"?: { "rows", "counts" } } ],
+  "disclosureReport"?: { "k", "l", "minChoiceSupport", "maxWithheldShare", "counted", "tables": [ { "id", "level", "groupsWithheld", "rowsWithheld" } ] },
+  "marginals"?: "ok" | "mismatch",
+  "commitments"?: { "csel", "verifyA", "verifyB", "ta": { t: <hex> }, "tb": { t: <hex> } },
+  "receipts": [ { "role": "selection" | "aggregation" | "publish", "imageId": <hex>, "uri", "sha256": <hex> } ] }
+```
+
+The three **receipts** are RISC Zero receipts. Their image ids are reproducible builds of public code:
+- **`selection` (A).** From the registration log head at T, the stage's `received` root and those of earlier
+  stages, and the beacon, it proves that A:
+  - selected exactly `C_sel`, or that the stage has no result;
+  - checked each selected half against its `hA_t`;
+  - computed its verifier list honestly;
+  - summed over the valid set.
+
+  It outputs `csel`, the counts, `verifyA` and the `ta` hashes.
+- **`aggregation` (B).** It proves the same for B's halves, against `hB_t`, and outputs `verifyB` and the
+  `tb` hashes.
+- **`publish` (B).** It proves that the published totals and tables are 15.6 applied to `TA_t + TB_t`.
+
+**Each result's fields:**
+- **`result: counted`** requires all three receipts and every field except `reason`.
+- **`below-k`** gives `valid` and `invalid`, but no totals, tables or report.
+- **`flood`** gives only the selection receipt.
+
+### 15.8 What anyone can check
+
+From public data alone, a verifier checks:
+- **The stage.**
+  - The plan follows 15.1, and is the same as every stage it carries from.
+  - There is exactly one `tally` entry, after the `received` entry.
+- **The counts.**
+  - With a result, `valid ≥ k`, and the totals give every choice and sum to `valid`.
+  - Every table is the plan's, in order, at a level of its field's ladder, with listed values only.
+  - Each table, its rows plus its remainder, sums to `valid`.
+  - The `marginals` flag agrees with the published numbers.
+- **The disclosure rules.** Every published group, and every remainder, passes `sdc-kl-v1`.
+- **The receipts.** Each receipt verifies against its image id, and its outputs equal the entry's. This needs
+  a RISC Zero verifier, which this package doesn't include.
+
+**What it doesn't show:**
+- which ballots were selected (by design: that would show whether a ballot counted);
+- whether B chose the right level for a table, beyond the publish receipt;
+- anything about a single ballot.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -544,6 +760,14 @@ Phones, the enclave and published tables use these names and values.
 Self-declared dimensions (ethnicity and others) are sent only with the voter's explicit consent.
 
 ## Changelog
+
+- **Draft 4 (2026-11-22):**
+  - New tally scheme `prio3-bound-v1` (section 15) for `bound-record-v1` stages. It uses Prio3Histogram of
+    draft-irtf-cfrg-vdaf-22, one measurement per table, split between two aggregators.
+  - Manifests gain `tableFields`, `tables` and `disclosure.maxWithheldShare`.
+  - Ballot commitments gain `shares`, records gain `shareSeed`, and the reader re-shards (15.4).
+  - The new `tally` entry shape is `tallyPrio3`, with three RISC Zero receipts.
+  - Pending the external cryptography review.
 
 - **Draft 3 (2026-11-03):**
   - New scheme `bound-record-v1` (port `record`) and entry type `received`, section 14, for new stages.
