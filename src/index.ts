@@ -44,3 +44,4 @@ export {
   CUTOFF_SCHEME, CUTOFF_WINDOW_SECONDS, DRAND_QUICKNET, BITCOIN_DEPTH, closesAtSeconds, drandRoundAt, drandRoundTime, cutoffBeacon, cutoffSeconds,
   buildCutoff, checkCutoff, cutoffAtMs, type CutoffBody,
 } from './cutoff.ts'
+export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'

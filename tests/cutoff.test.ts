@@ -52,3 +52,16 @@ test('T is spread over the whole window', () => {
   assert.ok(offsets.size > 10)
   for (const h of offsets) assert.ok(h >= 0 && h < 24)
 })
+
+test('sources not yet settled report CutoffNotReady, never a substitute', async () => {
+  const { cutoffSourceFetcher, CutoffNotReady } = await import('../src/cutoff_sources.ts')
+  const future = new Date(Math.ceil(Date.now() / 1000 + 3600) * 1000).toISOString().replace('.000Z', 'Z')
+  // a finalised block from before P, and explorers whose tip is before P
+  const stub = (async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { number: '0x10', hash: '0x' + '00'.repeat(32), timestamp: '0x1' } }))
+    if (url.endsWith('/blocks/tip/height')) return new Response('100')
+    if (url.includes('/block-height/')) return new Response('ab'.repeat(32))
+    return new Response(JSON.stringify({ mediantime: 1 }))
+  }) as typeof fetch
+  await assert.rejects(cutoffSourceFetcher({ ethRpc: 'http://eth', fetch: stub }).at(future), CutoffNotReady)
+})
