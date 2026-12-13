@@ -1,0 +1,144 @@
+import { concat, fromBase64Url, toBase64Url } from './bytes.ts'
+import { canonicalize, utf8 } from './canonical.ts'
+import type { Commitments } from './commitment.ts'
+import { ballotDigest } from './bound.ts'
+import { sha256 } from './hash.ts'
+import { checkHalf, type HalfTable, type TablePlan, type TableShares } from './tally.ts'
+
+/**
+ * SPEC.md 15.9: the two halves of a ballot under `prio3-bound-v1`. A's half carries the label, the chain key, the
+ * key epoch and sequence, the voting key and its signature; B's half carries only the commitments and B's shares.
+ * Both are canonical JSON, each sealed with `hpke-xwing-v1` to its aggregator (the sealing is the caller's: this
+ * package uses WebCrypto only). Halves are never published.
+ */
+
+const subtle = globalThis.crypto.subtle
+const ZERO = new Uint8Array([0x00])
+const domain = (name: string) => concat(utf8(`devote-record/${name}/v1`), ZERO)
+
+export type TableHalfWire = { nonce: string; publicShare: string; share: string }
+export type HalfA = {
+  v: 1; role: 'a'; manifest: number; label: string; chainKey: string; epoch: number; seq: number; spki: string
+  commitments: Commitments; tables: Record<string, TableHalfWire>; sig: string
+}
+export type HalfB = { v: 1; role: 'b'; manifest: number; commitments: Commitments; tables: Record<string, TableHalfWire> }
+
+/** HPKE `info` for sealing a half: "devote-record/half-a/v1" || 0x00 || JCS(manifest leaf index). */
+export const halfInfo = (role: 'a' | 'b', manifest: number) => concat(domain(role === 'a' ? 'half-a' : 'half-b'), utf8(canonicalize(manifest)))
+
+/** What the voting key signs: "devote-record/ballot-sig/v1" || 0x00 || JCS({ ballot, epoch, label, manifest, seq }). */
+export const ballotSigPayload = (m: { manifest: number; label: string; epoch: number; seq: number; ballot: string }) =>
+  concat(domain('ballot-sig'), utf8(canonicalize({ ballot: m.ballot, epoch: m.epoch, label: m.label, manifest: m.manifest, seq: m.seq })))
+
+/** A voting device's id, as R names it: base64url(SHA-256(spki)). */
+export const deviceIdOf = async (spki: Uint8Array) => toBase64Url(await sha256(spki))
+
+export const encodeHalf = (h: HalfA | HalfB): Uint8Array => utf8(canonicalize(h))
+
+const B64U = /^[A-Za-z0-9_-]*$/
+const isUint = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
+const isB64u = (x: unknown, len?: number): x is string => {
+  if (typeof x !== 'string' || !B64U.test(x)) return false
+  if (len === undefined) return true
+  try { return fromBase64Url(x).length === len } catch { return false }
+}
+const keysAre = (o: object, keys: string[]) => {
+  const k = Object.keys(o).sort()
+  return k.length === keys.length && k.every((x, i) => x === [...keys].sort()[i])
+}
+function isCommitments(x: unknown): x is Commitments {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false
+  return Object.values(x).every((levels) => levels && typeof levels === 'object' && !Array.isArray(levels)
+    && Object.values(levels).every((c) => typeof c === 'string' && /^[0-9a-f]{64}$|^[0-9a-f]{128}$/.test(c)))
+}
+function isTables(x: unknown): x is Record<string, TableHalfWire> {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false
+  return Object.values(x).every((t) => t && typeof t === 'object' && keysAre(t, ['nonce', 'publicShare', 'share'])
+    && isB64u((t as TableHalfWire).nonce) && isB64u((t as TableHalfWire).publicShare) && isB64u((t as TableHalfWire).share))
+}
+
+/** Parses an opened half, or null when its shape isn't exactly 15.9's. */
+export function parseHalf(bytes: Uint8Array, role: 'a'): HalfA | null
+export function parseHalf(bytes: Uint8Array, role: 'b'): HalfB | null
+export function parseHalf(bytes: Uint8Array, role: 'a' | 'b'): HalfA | HalfB | null {
+  let h: Record<string, unknown>
+  try { h = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) } catch { return null }
+  if (!h || typeof h !== 'object' || Array.isArray(h) || h['v'] !== 1 || h['role'] !== role) return null
+  if (!isUint(h['manifest']) || !isCommitments(h['commitments']) || !isTables(h['tables'])) return null
+  if (role === 'b') return keysAre(h, ['v', 'role', 'manifest', 'commitments', 'tables']) ? (h as HalfB) : null
+  const ok = keysAre(h, ['v', 'role', 'manifest', 'label', 'chainKey', 'epoch', 'seq', 'spki', 'commitments', 'tables', 'sig'])
+    && typeof h['label'] === 'string' && (h['label'] as string).length > 0 && (h['label'] as string).length <= 128
+    && isB64u(h['chainKey'], 32) && isUint(h['epoch']) && isUint(h['seq']) && (h['seq'] as number) >= 1
+    && isB64u(h['spki']) && isB64u(h['sig'], 64)
+  return ok ? (h as HalfA) : null
+}
+
+/** A half's tables as the tally functions take them. */
+export function halfTables(h: HalfA | HalfB): Record<string, HalfTable> {
+  return Object.fromEntries(Object.entries(h.tables).map(([t, x]) => [t, { nonce: fromBase64Url(x.nonce), publicShare: fromBase64Url(x.publicShare), inputShare: fromBase64Url(x.share) }]))
+}
+
+async function verifySig(spki: Uint8Array, sig: Uint8Array, message: Uint8Array): Promise<boolean> {
+  try {
+    const key = await subtle.importKey('spki', spki as BufferSource, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify'])
+    return await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, sig as BufferSource, message as BufferSource)
+  } catch {
+    return false
+  }
+}
+
+/** What arrival makes of a half (15.9): `drop` (unusable, never linked), or the ballot's digest and whether its shares pass. */
+export type Arrival =
+  | { kind: 'drop'; reason: string }
+  | { kind: 'ok'; digest: string; sharesOk: boolean; device?: string }
+
+/**
+ * A's checks on arrival: the shape, the manifest it was sealed for, the voting key's signature (a bad one is dropped),
+ * then the hash checks. A signed half whose shares fail is still a ballot (`sharesOk: false`): A links and applies it,
+ * and it never counts.
+ */
+export async function arriveA(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfA }> {
+  const h = parseHalf(opened, 'a')
+  if (!h) return { kind: 'drop', reason: 'not a half of A' }
+  if (h.manifest !== manifest) return { kind: 'drop', reason: 'sealed for another stage' }
+  const digest = await ballotDigest(h.commitments)
+  const spki = fromBase64Url(h.spki)
+  const signed = ballotSigPayload({ manifest: h.manifest, label: h.label, epoch: h.epoch, seq: h.seq, ballot: digest })
+  if (!(await verifySig(spki, fromBase64Url(h.sig), signed))) return { kind: 'drop', reason: 'bad signature' }
+  const sharesOk = await checkHalf(plan, 'a', h.commitments['shares'], halfTables(h))
+  return { kind: 'ok', digest, sharesOk, device: await deviceIdOf(spki), half: h }
+}
+
+/**
+ * B's checks on arrival: the shape, the manifest, and the hash checks. B can't tell a forged half from a real one; a half
+ * whose digest A never selects is never used.
+ */
+export async function arriveB(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfB }> {
+  const h = parseHalf(opened, 'b')
+  if (!h) return { kind: 'drop', reason: 'not a half of B' }
+  if (h.manifest !== manifest) return { kind: 'drop', reason: 'sealed for another stage' }
+  const digest = await ballotDigest(h.commitments)
+  return { kind: 'ok', digest, sharesOk: await checkHalf(plan, 'b', h.commitments['shares'], halfTables(h)), half: h }
+}
+
+/**
+ * The phone's side (reference): both halves of a ballot from its commitments (with `shares`) and its tables' shares.
+ * `sign` signs with the voting key and returns raw r || s.
+ */
+export async function makeHalves(input: {
+  manifest: number; label: string; chainKey: Uint8Array; epoch: number; seq: number; spki: Uint8Array
+  commitments: Commitments; tables: Record<string, TableShares>; sign: (message: Uint8Array) => Promise<Uint8Array>
+}): Promise<{ a: HalfA; b: HalfB; digest: string }> {
+  const digest = await ballotDigest(input.commitments)
+  const wire = (side: 'a' | 'b') => Object.fromEntries(Object.entries(input.tables).map(([t, x]) =>
+    [t, { nonce: toBase64Url(x.nonce), publicShare: toBase64Url(x.publicShare), share: toBase64Url(side === 'a' ? x.a : x.b) }]))
+  const sig = await input.sign(ballotSigPayload({ manifest: input.manifest, label: input.label, epoch: input.epoch, seq: input.seq, ballot: digest }))
+  return {
+    digest,
+    a: {
+      v: 1, role: 'a', manifest: input.manifest, label: input.label, chainKey: toBase64Url(input.chainKey), epoch: input.epoch, seq: input.seq,
+      spki: toBase64Url(input.spki), commitments: input.commitments, tables: wire('a'), sig: toBase64Url(sig),
+    },
+    b: { v: 1, role: 'b', manifest: input.manifest, commitments: input.commitments, tables: wire('b') },
+  }
+}

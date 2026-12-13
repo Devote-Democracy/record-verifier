@@ -1,7 +1,8 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 4**, 2026-11-22. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
-stages; draft 4 adds its tally (`prio3-bound-v1`, section 15), pending the external cryptography review.
+Status: **draft 5**, 2026-12-13. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
+draft 5 adds the ballot halves the phone sends A and B (15.9).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -746,6 +747,50 @@ From public data alone, a verifier checks:
 - whether B chose the right level for a table, beyond the publish receipt;
 - anything about a single ballot.
 
+### 15.9 The ballot halves
+
+What the phone sends A and B for one ballot (15.3), so that the voting app, the aggregators and the
+proofs read one encoding. Halves are never published.
+
+**A's half** is the canonical JSON (section 3) of:
+```json
+{ "v": 1, "role": "a", "manifest": <leaf index>, "label": <label id>, "chainKey": <base64url, 32 bytes>,
+  "epoch": <key epoch>, "seq": <sequence>, "spki": <base64url, the voting key's SubjectPublicKeyInfo>,
+  "commitments": { ... }, "tables": { <t>: { "nonce": <b64u>, "publicShare": <b64u>, "share": <b64u> } },
+  "sig": <base64url, 64 bytes> }
+```
+**B's half** is the canonical JSON of:
+```json
+{ "v": 1, "role": "b", "manifest": <leaf index>, "commitments": { ... },
+  "tables": { <t>: { "nonce": <b64u>, "publicShare": <b64u>, "share": <b64u> } } }
+```
+- `share` is that aggregator's encoded input share: A's is the Leader's, B's the Helper's.
+- `commitments` are the ballot's (14.2), `shares` included. Both halves carry the same object, so both
+  compute the same `ballotDigest` and B can name a ballot without seeing anything else of it.
+- `sig` is ECDSA P-256 with SHA-256, as raw `r || s`, by the voting key, over
+  `"devote-record/ballot-sig/v1" || 0x00 || JCS({ "ballot", "epoch", "label", "manifest", "seq" })`, where
+  `ballot` is the ballot digest in hex. The key is the label's voting device: its id is
+  `base64url(SHA-256(spki))`.
+- The chain key (14.1) travels only in A's half. B's half names no label, key or device.
+- No other member is allowed. A half with any other shape is malformed.
+
+**Sealing.** Each half is sealed with `hpke-xwing-v1` (section 6) to its aggregator's key, with
+`info = "devote-record/half-a/v1" || 0x00 || JCS(manifest leaf index)` (or `half-b`) and empty `aad`.
+Intake's outer layer, padding and batching (the vote design) wrap the two sealed halves together.
+
+**On arrival** each aggregator opens its half and, before storing it:
+- checks the shape, the manifest it was sealed for, and the 15.3 hash checks (`checkHalf`);
+- A also checks `sig`. A half with a bad signature isn't from the label's voting key: A drops it, and it
+  is never linked.
+
+A signed half that fails a hash check is malformed: A still links and applies it (it is the voter's latest
+ballot, as signed), and it never counts. A ballot with no B half, or a B half that fails, is malformed in
+the same way, at T: its verifier-list entries are `0x00` (15.5).
+
+**Order, and replays.** A applies a label's ballots in receipt order. A ballot whose `(epoch, seq)` isn't
+above the label's highest applied one is linked as received but never applied, so a replayed or delayed
+older ballot can't outrank a later one.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -761,6 +806,9 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 
 ## Changelog
 
+- **Draft 5 (2026-12-13):** the ballot halves (15.9): their encoding, the voting key's signature, HPKE
+  sealing to each aggregator, the checks on arrival, and the rule that an older or replayed ballot is
+  linked but never applied.
 - **Draft 4 (2026-11-22):**
   - New tally scheme `prio3-bound-v1` (section 15) for `bound-record-v1` stages. It uses Prio3Histogram of
     draft-irtf-cfrg-vdaf-22, one measurement per table, split between two aggregators.

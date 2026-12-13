@@ -28,5 +28,9 @@ export {
   type TableFieldLevel, type TableSpec, type TablePlan, type DisclosureParams, type BallotValues, type TableShares, type HalfTable, type Selected, type RoleInit,
   type Counts, type PublishedTable, type DisclosureReport, type TallyResult, type TallyReceipt, type TallyCommitments, type TallyBody,
 } from './tally.ts'
+export {
+  halfInfo, ballotSigPayload, deviceIdOf, encodeHalf, parseHalf, halfTables, arriveA, arriveB, makeHalves,
+  type HalfA, type HalfB, type TableHalfWire, type Arrival,
+} from './halves.ts'
 export { Prio3Histogram, chunkLengthFor, PRIO3_HISTOGRAM_ID, NONCE_SIZE, VERIFY_KEY_SIZE, type VerifyState } from './prio3/prio3.ts'
 export { turboShake128 } from './prio3/keccak.ts'

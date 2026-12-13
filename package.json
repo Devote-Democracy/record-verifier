@@ -1,6 +1,6 @@
 {
   "name": "@devotedemocracy/record-verifier",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Independent verifier for the Devote Public Record (record.devotedemocracy.com): formats, Merkle proofs, signed checkpoints, commitments, disclosure rules, recounts, bound records and their Prio3 tally.",
   "license": "Apache-2.0",
   "type": "module",
