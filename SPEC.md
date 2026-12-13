@@ -1,8 +1,9 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 5**, 2026-12-13. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 6**, 2026-12-13. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
-draft 5 adds the ballot halves the phone sends A and B (15.9).
+draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
+adds Intake's sealed ballot and receipt (15.10).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -774,12 +775,25 @@ proofs read one encoding. Halves are never published.
 - The chain key (14.1) travels only in A's half. B's half names no label, key or device.
 - No other member is allowed. A half with any other shape is malformed.
 
-**Sealing.** Each half is sealed with `hpke-xwing-v1` (section 6) to its aggregator's key, with
+**Padding.** A half's length mustn't say anything about the voter: which fields they stated, their label,
+their sequence. Before sealing, each half is padded to one size per stage and aggregator:
+```
+padded       = u32be(len(J)) || J || 0x00 ... 0x00          (J = the half's canonical JSON)
+halfSize(r)  = 4096 × ⌈(⌈4·S_r/3⌉ + 16384 + 512 × T) / 4096⌉
+S_r          = Σ over the plan's tables of (16 + publicShare_t + share_t)
+```
+`T` is the number of tables, `publicShare_t` and `share_t` the byte lengths of the table's Prio3 public share
+and of that aggregator's input share (Leader for A, Helper for B), 16 the nonce. A half that doesn't fit can't
+be cast; the stage opener tries the largest possible half before a stage opens. On arrival a half of the
+wrong size, with a length past its end, or with a non-zero padding byte is malformed and dropped.
+
+**Sealing.** Each padded half is sealed with `hpke-xwing-v1` (section 6) to its aggregator's key, with
 `info = "devote-record/half-a/v1" || 0x00 || JCS(manifest leaf index)` (or `half-b`) and empty `aad`.
-Intake's outer layer, padding and batching (the vote design) wrap the two sealed halves together.
+A sealed half is then exactly `1120 + halfSize + 16` bytes (X-Wing's `enc`, the ciphertext and its tag).
+Intake's layer (15.10) wraps the two sealed halves together.
 
 **On arrival** each aggregator opens its half and, before storing it:
-- checks the shape, the manifest it was sealed for, and the 15.3 hash checks (`checkHalf`);
+- checks the padding, the shape, the manifest it was sealed for, and the 15.3 hash checks (`checkHalf`);
 - A also checks `sig`. A half with a bad signature isn't from the label's voting key: A drops it, and it
   is never linked.
 
@@ -790,6 +804,49 @@ the same way, at T: its verifier-list entries are `0x00` (15.5).
 **Order, and replays.** A applies a label's ballots in receipt order. A ballot whose `(epoch, seq)` isn't
 above the label's highest applied one is linked as received but never applied, so a replayed or delayed
 older ballot can't outrank a later one.
+
+### 15.10 Intake's sealed ballot
+
+The phone sends each ballot as one blob through an OHTTP relay (RFC 9458, X-Wing suite) to Intake, as the
+body of `POST /v1/ballots`. Intake opens only this layer: it keeps the arrival time, signs a receipt and
+passes each half to its aggregator. It never sees inside a half.
+
+**The blob.** Its plaintext is the canonical JSON
+```json
+{ "v": 1, "kind": "ballot", "manifest": <leaf index>,
+  "a": { "enc": <b64u>, "ct": <b64u> }, "b": { "enc": <b64u>, "ct": <b64u> } }
+```
+padded as in 15.9 (`u32be(len) || JSON || 0x00 …`) to
+```
+blobSize = 65536 × ⌈(⌈4·N/3⌉ + 1024) / 65536⌉,   N = the two sealed halves' lengths (15.9)
+```
+and sealed with `hpke-xwing-v1` to Intake's key with `info = "devote-record/intake/v1" || 0x00` and empty
+`aad`. What the phone sends is `enc || ct`, exactly `1120 + blobSize + 16` bytes. Every blob of a stage has
+this size, so neither the relay nor Intake learns anything from a length. Stages with plans of different sizes
+can have different blob sizes, which the relay sees; the stage opener keeps stages that are open together in
+one size where it can. `kind` is `ballot`; other kinds (test ballots, cover traffic) come with their features,
+at the same size.
+
+**Intake's checks.** Intake opens the blob, reads its manifest, and refuses it unless the stage is accepting
+ballots, the plaintext is exactly the stage's `blobSize` with zero padding, the JSON is canonical with exactly
+these members, and each sealed half is exactly its sealed size. Anything inside a half is the aggregators' to
+check (15.9).
+
+**The receipt.** Intake answers every blob after the same delay from its arrival, with a body of the same
+size whatever the outcome, so neither timing nor length says how it went. An accepted blob gets
+```json
+{ "v": 1, "receipt": { "manifest": <leaf index>, "blob": <hex SHA-256 of enc || ct>, "at": <arrival, ms>,
+  "sigs": [ { "key": <base64url(SHA-256(spki))>, "sig": <base64url, 64 bytes> } ] } }
+```
+where each Intake instance signs, with ECDSA P-256 and SHA-256 as raw `r || s`,
+`"devote-record/intake-receipt/v1" || 0x00 || JCS({ "at", "blob", "manifest" })`. The phone checks the receipt
+against the Intake keys it pins and the quorum it needs, and keeps it as evidence that its ballot arrived.
+A refused blob gets `{ "v": 1, "refused": <reason> }`. Both answers are padded with spaces to 1024 bytes.
+
+**Arrival time.** `at` is the time A orders the ballot by against R's log (15.9). Halves leave Intake in
+shuffled batches of a constant size at a constant rate, topped up with padding; an aggregator drops what
+doesn't open. Each batch says how far Intake's arrivals have been delivered, and an aggregator doesn't start a
+stage's verification until that mark has passed the stage's close.
 
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
@@ -806,6 +863,9 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 
 ## Changelog
 
+- **Draft 6 (2026-12-13):** halves are padded to one size per stage and aggregator before sealing (15.9),
+  so their length says nothing about the voter; Intake's sealed ballot, its fixed size, its checks and its
+  signed receipt (15.10).
 - **Draft 5 (2026-12-13):** the ballot halves (15.9): their encoding, the voting key's signature, HPKE
   sealing to each aggregator, the checks on arrival, and the rule that an older or replayed ballot is
   linked but never applied.

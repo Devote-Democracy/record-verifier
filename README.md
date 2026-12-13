@@ -24,7 +24,8 @@ This package is the **specification** of that record ([SPEC.md](SPEC.md)), its *
 | Your own ballot was received as your phone recorded it (says "received", never "counted"); under `prio3-bound-v1` its tally shares too | `checkBoundRecord` (with `plan`) |
 | A `prio3-bound-v1` result: the table plan, carries, totals, tables, the disclosure rules, the marginals | `checkTallyStage`, `checkTallyBody` |
 | Prio3Histogram of draft-irtf-cfrg-vdaf-22, dependency-free, checked against the draft's vectors | `Prio3Histogram` |
-| The two halves of a ballot (SPEC 15.9): their encoding, the voting key's signature, the checks on arrival | `makeHalves`, `arriveA`, `arriveB` |
+| The two halves of a ballot (SPEC 15.9): their encoding, padding, the voting key's signature, the checks on arrival | `makeHalves`, `padHalf`, `arriveA`, `arriveB` |
+| Intake's sealed ballot (SPEC 15.10): the fixed-size blob, Intake's checks, the signed receipt | `encodeBlob`, `parseBlob`, `blobSize`, `verifyIntakeReceipt` |
 
 Membership proofs (Semaphore v4) are checked through the `verifyProof` option of `recountStage`. A
 ready-made Semaphore verifier module and a command-line tool are coming in the next release.
@@ -67,7 +68,7 @@ npm run build      # dist/
 
 ## Status
 
-Draft 5 of the format, 2026-12-13. Its tally scheme `prio3-bound-v1` waits on the external cryptography
+Draft 6 of the format, 2026-12-13. Its tally scheme `prio3-bound-v1` waits on the external cryptography
 review. Nothing has been published to the log yet. The format may still
 change until the first real vote; after that, changes come as new scheme ids or envelope versions
 (SPEC.md section 13).

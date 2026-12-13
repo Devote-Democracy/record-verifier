@@ -3,7 +3,8 @@ import { canonicalize, utf8 } from './canonical.ts'
 import type { Commitments } from './commitment.ts'
 import { ballotDigest } from './bound.ts'
 import { sha256 } from './hash.ts'
-import { checkHalf, type HalfTable, type TablePlan, type TableShares } from './tally.ts'
+import { NONCE_SIZE } from './prio3/prio3.ts'
+import { checkHalf, tableVdaf, type HalfTable, type TablePlan, type TableShares } from './tally.ts'
 
 /**
  * SPEC.md 15.9: the two halves of a ballot under `prio3-bound-v1`. A's half carries the label, the chain key, the
@@ -34,6 +35,45 @@ export const ballotSigPayload = (m: { manifest: number; label: string; epoch: nu
 export const deviceIdOf = async (spki: Uint8Array) => toBase64Url(await sha256(spki))
 
 export const encodeHalf = (h: HalfA | HalfB): Uint8Array => utf8(canonicalize(h))
+
+/** The bytes a stage's tables put into one half: each table's nonce, public share and that aggregator's input share. */
+export function halfShareBytes(plan: TablePlan, role: 'a' | 'b'): number {
+  return plan.tables.reduce((n, { id }) => {
+    const s = tableVdaf(plan, id).sizes
+    return n + NONCE_SIZE + s.publicShare + (role === 'a' ? s.leaderShare : s.helperShare)
+  }, 0)
+}
+
+/**
+ * A half's padded size for a stage (15.9): every half for one aggregator in one stage is this long before sealing, so its
+ * length says nothing about the voter (which fields they stated, their label, their sequence).
+ * `4096 × ⌈(⌈4S/3⌉ + 16384 + 512 × tables) / 4096⌉`, with S from `halfShareBytes`.
+ */
+export function halfSize(plan: TablePlan, role: 'a' | 'b'): number {
+  const encoded = Math.ceil((4 * halfShareBytes(plan, role)) / 3) + 16384 + 512 * plan.tables.length
+  return 4096 * Math.ceil(encoded / 4096)
+}
+
+/** `u32be(len) || bytes || 0x00…` to exactly `size` bytes; throws if it doesn't fit. */
+export function padTo(bytes: Uint8Array, size: number): Uint8Array {
+  if (bytes.length + 4 > size) throw new RangeError(`${bytes.length} bytes don't fit in ${size}`)
+  const out = new Uint8Array(size)
+  new DataView(out.buffer).setUint32(0, bytes.length)
+  out.set(bytes, 4)
+  return out
+}
+
+/** The inverse of `padTo`, or null unless `padded` is exactly `size` bytes with zero padding. */
+export function unpad(padded: Uint8Array, size: number): Uint8Array | null {
+  if (padded.length !== size || size < 4) return null
+  const n = new DataView(padded.buffer, padded.byteOffset, padded.length).getUint32(0)
+  if (n > size - 4) return null
+  for (let i = 4 + n; i < size; i++) if (padded[i] !== 0) return null
+  return padded.subarray(4, 4 + n)
+}
+
+/** What gets sealed for a half's aggregator: its canonical JSON, padded to `halfSize`. */
+export const padHalf = (plan: TablePlan, h: HalfA | HalfB): Uint8Array => padTo(encodeHalf(h), halfSize(plan, h.role))
 
 const B64U = /^[A-Za-z0-9_-]*$/
 const isUint = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
@@ -93,12 +133,13 @@ export type Arrival =
   | { kind: 'ok'; digest: string; sharesOk: boolean; device?: string }
 
 /**
- * A's checks on arrival: the shape, the manifest it was sealed for, the voting key's signature (a bad one is dropped),
+ * A's checks on arrival, on the opened (padded) plaintext: the padding, the shape, the manifest it was sealed for, the voting key's signature (a bad one is dropped),
  * then the hash checks. A signed half whose shares fail is still a ballot (`sharesOk: false`): A links and applies it,
  * and it never counts.
  */
 export async function arriveA(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfA }> {
-  const h = parseHalf(opened, 'a')
+  const json = unpad(opened, halfSize(plan, 'a'))
+  const h = json && parseHalf(json, 'a')
   if (!h) return { kind: 'drop', reason: 'not a half of A' }
   if (h.manifest !== manifest) return { kind: 'drop', reason: 'sealed for another stage' }
   const digest = await ballotDigest(h.commitments)
@@ -110,11 +151,12 @@ export async function arriveA(plan: TablePlan, manifest: number, opened: Uint8Ar
 }
 
 /**
- * B's checks on arrival: the shape, the manifest, and the hash checks. B can't tell a forged half from a real one; a half
+ * B's checks on arrival, on the opened (padded) plaintext: the padding, the shape, the manifest, and the hash checks. B can't tell a forged half from a real one; a half
  * whose digest A never selects is never used.
  */
 export async function arriveB(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfB }> {
-  const h = parseHalf(opened, 'b')
+  const json = unpad(opened, halfSize(plan, 'b'))
+  const h = json && parseHalf(json, 'b')
   if (!h) return { kind: 'drop', reason: 'not a half of B' }
   if (h.manifest !== manifest) return { kind: 'drop', reason: 'sealed for another stage' }
   const digest = await ballotDigest(h.commitments)

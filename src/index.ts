@@ -30,7 +30,13 @@ export {
 } from './tally.ts'
 export {
   halfInfo, ballotSigPayload, deviceIdOf, encodeHalf, parseHalf, halfTables, arriveA, arriveB, makeHalves,
+  halfShareBytes, halfSize, padTo, unpad, padHalf,
   type HalfA, type HalfB, type TableHalfWire, type Arrival,
 } from './halves.ts'
+export {
+  XWING_ENC_SIZE, AEAD_TAG_SIZE, INTAKE_INFO, sealedHalfSize, blobSize, wireSize, encodeBlob, blobManifest, parseBlob,
+  intakeReceiptPayload, blobHash, intakeKeyId, verifyIntakeReceipt,
+  type SealedWire, type IntakeBlob, type IntakeReceipt,
+} from './intake.ts'
 export { Prio3Histogram, chunkLengthFor, PRIO3_HISTOGRAM_ID, NONCE_SIZE, VERIFY_KEY_SIZE, type VerifyState } from './prio3/prio3.ts'
 export { turboShake128 } from './prio3/keccak.ts'
