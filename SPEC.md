@@ -1,9 +1,9 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 6**, 2026-12-13. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 7**, 2026-12-13. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
-adds Intake's sealed ballot and receipt (15.10).
+adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -644,9 +644,8 @@ The selected list is `C_sel`: entries `{ "stage": <leaf index of the stage it wa
 `csel = SHA-256("devote-record/csel/v1" || 0x00 || JCS(C_sel))`. A stage flooded beyond its extension has no
 selection and no result, and its last live ballots still carry into the next stage.
 
-**The verify key.** The stage's `beacon` is the 32-byte value its hidden cutoff T was drawn from. It is
-published in the `tally` entry. How it is computed from public randomness, and how that is checked, belong
-to the cutoff's own rules. Each table's verify key is
+**The verify key.** The stage's `beacon` is the 32-byte value its hidden cutoff T was drawn from (section 16).
+It is published in the `cutoff` entry and again in the `tally` entry, which must agree. Each table's verify key is
 ```
 vk_t = HKDF-SHA256(IKM = beacon, salt = empty, info = "devote-record/verify-key/v1" || 0x00 || JCS(manifest leaf index) || 0x00 || t, L = 32)
 ```
@@ -848,6 +847,52 @@ shuffled batches of a constant size at a constant rate, topped up with padding; 
 doesn't open. Each batch says how far Intake's arrivals have been delivered, and an aggregator doesn't start a
 stage's verification until that mark has passed the stage's close.
 
+## 16. The hidden cutoff (`hidden-cutoff-v1`)
+
+A stage under this scheme (manifest `schemes.cutoff = "hidden-cutoff-v1"`) publishes P, its `closesAt`, and not its
+cutoff T. T is somewhere in the 24 hours before P, drawn after P from public randomness that nobody, Devote
+included, controls or knows in advance. Nobody can time a last-second action against T, because nobody knows it
+until it has passed.
+
+**The sources.** After P, with `p` = P in whole seconds since the epoch:
+- **drand:** round `r = ceil((p − 1692803367) / 3) + 1` of the quicknet network (chain hash
+  `52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971`, unchained BLS signatures on G1, a round every
+  3 seconds): the first round at or after P. Its `randomness` is SHA-256 of its 48-byte `signature`.
+- **Ethereum:** the first mainnet block whose `timestamp` is at least `p`, used only once it is finalised.
+- **Bitcoin:** the first block whose median time past is at least `p` (median time past only grows, so "first"
+  is well defined), used only once it is 6 blocks deep. Its hash is written as block explorers show it.
+
+None of them is known before P. drand can't be biased by anyone short of its threshold of operators; a miner or
+validator who withholds a block can only swap one input for another unknown one.
+
+**The beacon and T.**
+```
+beacon = SHA-256("devote-record/beacon/v1" || 0x00 || JCS(manifest leaf index) || 0x00
+                 || drand randomness (32) || Ethereum block hash (32) || Bitcoin block hash (32))
+T      = P − 86400 s + (beacon as a 256-bit big-endian integer mod 86400) s
+```
+The manifest's index makes stages that close at the same P draw independent cutoffs. The beacon also gives the
+stage's Prio3 verify keys (15.5), so nobody knows them before every counted ballot was sent.
+
+**The `cutoff` entry.** The ledger appends it once the sources are settled, one per stage:
+```json
+{ "manifest": <leaf index>, "scheme": "hidden-cutoff-v1", "closesAt": <P, as in the manifest>,
+  "drand": { "chain": <hex>, "round": <n>, "signature": <hex, 48 bytes>, "randomness": <hex> },
+  "ethereum": { "number": <n>, "hash": "0x<hex>", "timestamp": <s> },
+  "bitcoin": { "height": <n>, "hash": <hex>, "mediantime": <s> },
+  "beacon": <hex>, "cutoffAt": <T, ISO 8601 UTC, whole seconds> }
+```
+`closesAt` must be a whole-second time. If a source is unavailable the ledger waits; it never substitutes one.
+
+**Checking it.** From the entry and its manifest alone (`checkCutoff`): the stage, P, the drand round P names and
+its randomness, that both blocks are at or after P, the beacon, and T. Against the sources themselves
+(`tool/check-cutoff.mjs check`, which reads drand from two mirrors, Ethereum from any node and Bitcoin from two
+explorers that must agree): that the signature is the network's for that round and the blocks are the first ones
+at or after P. A `cutoff` entry that fails either check makes the stage's tally unverifiable.
+
+What a ballot received between T and P means, and how R's and A's rules treat that day, belong to the account
+rules (the vote design's model), not to this section.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -863,6 +908,8 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 
 ## Changelog
 
+- **Draft 7 (2026-12-13):** the hidden cutoff `hidden-cutoff-v1` (section 16): T drawn after P from drand,
+  Ethereum and Bitcoin, the beacon that also gives the verify keys, and the new `cutoff` entry.
 - **Draft 6 (2026-12-13):** halves are padded to one size per stage and aggregator before sealing (15.9),
   so their length says nothing about the voter; Intake's sealed ballot, its fixed size, its checks and its
   signed receipt (15.10).

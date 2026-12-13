@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "v": { "const": 1 },
-    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor", "received"] },
+    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor", "received", "cutoff"] },
     "schemes": { "$ref": "#/$defs/schemes" },
     "body": { "type": "object" }
   },
@@ -24,7 +24,8 @@
     { "if": { "properties": { "type": { "const": "audit" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/audit" } } } },
     { "if": { "properties": { "type": { "const": "appBuild" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/appBuild" } } } },
     { "if": { "properties": { "type": { "const": "anchor" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/anchor" } } } },
-    { "if": { "properties": { "type": { "const": "received" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/received" } } } }
+    { "if": { "properties": { "type": { "const": "received" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/received" } } } },
+    { "if": { "properties": { "type": { "const": "cutoff" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/cutoff" } } } }
   ],
   "$defs": {
     "hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
@@ -45,6 +46,7 @@
         "disclosure": { "type": "string" },
         "slice": { "type": "string" },
         "record": { "type": "string" },
+        "cutoff": { "type": "string" },
         "anchor": { "type": "array", "items": { "type": "string" } },
         "dataStore": { "type": "array", "items": { "type": "string" } }
       }
@@ -410,6 +412,34 @@
         "root": { "$ref": "#/$defs/hex32" },
         "shardBits": { "type": "integer", "minimum": 0, "maximum": 24 },
         "leafCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cutoff": {
+      "type": "object",
+      "description": "hidden-cutoff-v1 (SPEC.md section 16): the public randomness after P that sets the stage's hidden cutoff T and its beacon.",
+      "required": ["manifest", "scheme", "closesAt", "drand", "ethereum", "bitcoin", "beacon", "cutoffAt"],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": { "$ref": "#/$defs/leafIndex" },
+        "scheme": { "const": "hidden-cutoff-v1" },
+        "closesAt": { "$ref": "#/$defs/isoTime" },
+        "drand": {
+          "type": "object", "required": ["chain", "round", "signature", "randomness"], "additionalProperties": false,
+          "properties": {
+            "chain": { "$ref": "#/$defs/hex32" }, "round": { "type": "integer", "minimum": 1 },
+            "signature": { "type": "string", "pattern": "^[0-9a-f]{96}$" }, "randomness": { "$ref": "#/$defs/hex32" }
+          }
+        },
+        "ethereum": {
+          "type": "object", "required": ["number", "hash", "timestamp"], "additionalProperties": false,
+          "properties": { "number": { "type": "integer", "minimum": 0 }, "hash": { "type": "string", "pattern": "^0x[0-9a-f]{64}$" }, "timestamp": { "type": "integer", "minimum": 0 } }
+        },
+        "bitcoin": {
+          "type": "object", "required": ["height", "hash", "mediantime"], "additionalProperties": false,
+          "properties": { "height": { "type": "integer", "minimum": 0 }, "hash": { "$ref": "#/$defs/hex32" }, "mediantime": { "type": "integer", "minimum": 0 } }
+        },
+        "beacon": { "$ref": "#/$defs/hex32" },
+        "cutoffAt": { "$ref": "#/$defs/isoTime" }
       }
     },
     "anchor": {

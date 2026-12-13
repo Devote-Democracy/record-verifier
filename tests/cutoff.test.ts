@@ -1,0 +1,54 @@
+// The hidden cutoff (SPEC.md 16), offline: a real entry (tests/vectors/cutoff-v1.json, built from drand, Ethereum and Bitcoin
+// by tool/check-cutoff.mjs) checks; any changed input, a wrong round, a block before P, or a T that doesn't follow is caught.
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { buildCutoff, checkCutoff, closesAtSeconds, cutoffSeconds, drandRoundAt, drandRoundTime, DRAND_QUICKNET, type CutoffBody } from '../src/cutoff.ts'
+import { validateEnvelope } from '../src/envelope.ts'
+
+const real = JSON.parse(readFileSync(new URL('./vectors/cutoff-v1.json', import.meta.url), 'utf8')) as CutoffBody
+
+test('a real cutoff entry checks, validates, and T lies in the 24 hours before P', async () => {
+  assert.deepEqual(await checkCutoff(real.manifest, real.closesAt, real), [])
+  const r = validateEnvelope({ v: 1, type: 'cutoff', body: real })
+  assert.ok(r.ok, JSON.stringify(r))
+  const p = closesAtSeconds(real.closesAt)!
+  const t = Date.parse(real.cutoffAt) / 1000
+  assert.ok(t >= p - 86_400 && t < p)
+  // buildCutoff from the same sources gives the same entry
+  assert.deepEqual(await buildCutoff({ manifest: real.manifest, closesAt: real.closesAt, drand: real.drand, ethereum: real.ethereum, bitcoin: real.bitcoin }), real)
+})
+
+test('the drand round is the first at or after P', () => {
+  const p = closesAtSeconds(real.closesAt)!
+  const r = drandRoundAt(p)
+  assert.ok(drandRoundTime(r) >= p && drandRoundTime(r - 1) < p)
+  assert.equal(drandRoundTime(1), DRAND_QUICKNET.genesis)
+})
+
+test('every change is caught', async () => {
+  const bad = async (change: (b: CutoffBody) => CutoffBody, re: RegExp) => {
+    const problems = await checkCutoff(real.manifest, real.closesAt, change(structuredClone(real)))
+    assert.ok(problems.some((x) => re.test(x)), `${re}: ${problems.join('; ')}`)
+  }
+  await bad((b) => ({ ...b, manifest: b.manifest + 1 }), /another stage/)
+  await bad((b) => ({ ...b, drand: { ...b.drand, round: b.drand.round + 1 } }), /round at P/)
+  await bad((b) => ({ ...b, drand: { ...b.drand, randomness: '00'.repeat(32) } }), /SHA-256 of the signature/)
+  await bad((b) => ({ ...b, ethereum: { ...b.ethereum, timestamp: closesAtSeconds(b.closesAt)! - 1 } }), /before P/)
+  await bad((b) => ({ ...b, bitcoin: { ...b.bitcoin, mediantime: 1 } }), /median time past/)
+  await bad((b) => ({ ...b, ethereum: { ...b.ethereum, hash: '0x' + '11'.repeat(32) } }), /beacon does not follow/)
+  await bad((b) => ({ ...b, bitcoin: { ...b.bitcoin, hash: '22'.repeat(32) } }), /beacon does not follow/)
+  await bad((b) => ({ ...b, cutoffAt: '2026-12-12T07:50:17Z' }), /cutoffAt does not follow/)
+  assert.deepEqual(await checkCutoff(real.manifest, '2026-12-12T18:00:00.500Z', real), ['the manifest\'s closesAt is not a whole-second time'])
+  // the same sources for another stage give another beacon, so stages closing together get independent cutoffs
+  const other = await buildCutoff({ manifest: real.manifest + 1, closesAt: real.closesAt, drand: real.drand, ethereum: real.ethereum, bitcoin: real.bitcoin })
+  assert.notEqual(other.beacon, real.beacon)
+})
+
+test('T is spread over the whole window', () => {
+  const p = 1_800_000_000
+  const offsets = new Set<number>()
+  for (let i = 0; i < 64; i++) offsets.add(Math.floor((cutoffSeconds(p, i.toString(16).padStart(2, '0').repeat(32)) - (p - 86_400)) / 3600))
+  assert.ok(offsets.size > 10)
+  for (const h of offsets) assert.ok(h >= 0 && h < 24)
+})

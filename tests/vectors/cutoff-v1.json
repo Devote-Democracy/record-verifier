@@ -1,0 +1,23 @@
+{
+  "manifest": 42,
+  "scheme": "hidden-cutoff-v1",
+  "closesAt": "2026-12-12T18:00:00Z",
+  "drand": {
+    "chain": "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971",
+    "round": 34765012,
+    "signature": "85afae57ac511e5484c3c3204c5751e9139adea76b61434c834a1d807ce5aec79097ea6a13babe80a63e3afef88a2cae",
+    "randomness": "7ac8214b3bec13a0a5bdad80a6d717574f281e42bc9cf4a4bff1a70a06922aa5"
+  },
+  "ethereum": {
+    "number": 26615811,
+    "hash": "0x8a6512280dd210eb70ce26d48128d75df3bd10759bec01002aa4155da4b206b5",
+    "timestamp": 1797098411
+  },
+  "bitcoin": {
+    "height": 979863,
+    "hash": "000000000000000000003051995dd4544e38db3e144249d3ccc837807fe5a11c",
+    "mediantime": 1797100773
+  },
+  "beacon": "6483e14d36c1a4e62d7d46371c038d1a003ccd4fe4a4f979171326dec3b07b98",
+  "cutoffAt": "2026-12-12T07:50:16Z"
+}

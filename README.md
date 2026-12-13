@@ -25,6 +25,7 @@ This package is the **specification** of that record ([SPEC.md](SPEC.md)), its *
 | A `prio3-bound-v1` result: the table plan, carries, totals, tables, the disclosure rules, the marginals | `checkTallyStage`, `checkTallyBody` |
 | Prio3Histogram of draft-irtf-cfrg-vdaf-22, dependency-free, checked against the draft's vectors | `Prio3Histogram` |
 | The two halves of a ballot (SPEC 15.9): their encoding, padding, the voting key's signature, the checks on arrival | `makeHalves`, `padHalf`, `arriveA`, `arriveB` |
+| The hidden cutoff (SPEC 16): T and the beacon from drand, Ethereum and Bitcoin after P; `tool/check-cutoff.mjs` rebuilds them from public sources | `buildCutoff`, `checkCutoff`, `cutoffBeacon` |
 | Intake's sealed ballot (SPEC 15.10): the fixed-size blob, Intake's checks, the signed receipt | `encodeBlob`, `parseBlob`, `blobSize`, `verifyIntakeReceipt` |
 
 Membership proofs (Semaphore v4) are checked through the `verifyProof` option of `recountStage`. A
@@ -68,7 +69,7 @@ npm run build      # dist/
 
 ## Status
 
-Draft 6 of the format, 2026-12-13. Its tally scheme `prio3-bound-v1` waits on the external cryptography
+Draft 7 of the format, 2026-12-13. Its tally scheme `prio3-bound-v1` waits on the external cryptography
 review. Nothing has been published to the log yet. The format may still
 change until the first real vote; after that, changes come as new scheme ids or envelope versions
 (SPEC.md section 13).
