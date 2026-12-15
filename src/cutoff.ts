@@ -7,7 +7,9 @@ import { sha256 } from './hash.ts'
  * public sources nobody controls together give a beacon, and T is the moment in the 24 hours before P that the beacon picks:
  *
  *   beacon = SHA-256("devote-record/beacon/v1" || 0x00 || JCS(manifest leaf index) || 0x00 || drand || ethereum || bitcoin)
- *   T      = P − 86400 s + (beacon as a big-endian integer mod 86400) s
+ *   T      = P − 24 h + (beacon as a big-endian integer mod 24) h
+ *
+ * T is a whole number of hours after P − 24 h, so it falls on the account rules' hourly clock (24 possible cutoffs).
  *
  * The same beacon gives the stage's Prio3 verify keys (15.5). This module recomputes and checks; fetching the sources
  * is the caller's (`tool/check-cutoff.mjs` does it from public endpoints).
@@ -15,6 +17,7 @@ import { sha256 } from './hash.ts'
 
 export const CUTOFF_SCHEME = 'hidden-cutoff-v1'
 export const CUTOFF_WINDOW_SECONDS = 86_400
+export const CUTOFF_WINDOW_HOURS = 24
 
 /** drand's quicknet: unchained BLS on G1, a round every 3 s. A round's randomness is SHA-256 of its signature. */
 export const DRAND_QUICKNET = {
@@ -64,10 +67,18 @@ export async function cutoffBeacon(manifest: number, drandRandomness: string, et
   )))
 }
 
+/** k: T is k whole hours after P − 24 h (0..23), from the beacon. */
+export const cutoffHour = (beacon: string): number => Number(BigInt('0x' + beacon) % BigInt(CUTOFF_WINDOW_HOURS))
+
+/**
+ * How many whole hours before the stage's last hour T falls (23 − k): 0 when T is the last hour, 23 when it is P − 24 h. The
+ * account rules call this a stage's `dts` entry (vote_state), so A can mark late ballots by the real T.
+ */
+export const cutoffHoursBeforeLast = (beacon: string): number => CUTOFF_WINDOW_HOURS - 1 - cutoffHour(beacon)
+
 /** T in seconds, from P and the beacon. */
 export function cutoffSeconds(closesAt: number, beacon: string): number {
-  const offset = Number(BigInt('0x' + beacon) % BigInt(CUTOFF_WINDOW_SECONDS))
-  return closesAt - CUTOFF_WINDOW_SECONDS + offset
+  return closesAt - CUTOFF_WINDOW_SECONDS + cutoffHour(beacon) * 3600
 }
 
 const iso = (seconds: number) => new Date(seconds * 1000).toISOString().replace('.000Z', 'Z')

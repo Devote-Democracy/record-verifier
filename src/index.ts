@@ -41,7 +41,7 @@ export {
 export { Prio3Histogram, chunkLengthFor, PRIO3_HISTOGRAM_ID, NONCE_SIZE, VERIFY_KEY_SIZE, type VerifyState } from './prio3/prio3.ts'
 export { turboShake128 } from './prio3/keccak.ts'
 export {
-  CUTOFF_SCHEME, CUTOFF_WINDOW_SECONDS, DRAND_QUICKNET, BITCOIN_DEPTH, closesAtSeconds, drandRoundAt, drandRoundTime, cutoffBeacon, cutoffSeconds,
+  CUTOFF_SCHEME, CUTOFF_WINDOW_SECONDS, CUTOFF_WINDOW_HOURS, cutoffHour, cutoffHoursBeforeLast, DRAND_QUICKNET, BITCOIN_DEPTH, closesAtSeconds, drandRoundAt, drandRoundTime, cutoffBeacon, cutoffSeconds,
   buildCutoff, checkCutoff, cutoffAtMs, type CutoffBody,
 } from './cutoff.ts'
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'

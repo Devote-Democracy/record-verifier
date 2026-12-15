@@ -1,9 +1,10 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 7**, 2026-12-13. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 8**, 2026-12-15. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
-adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16).
+adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
+draft 8 draws as a whole hour.
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -869,8 +870,11 @@ validator who withholds a block can only swap one input for another unknown one.
 ```
 beacon = SHA-256("devote-record/beacon/v1" || 0x00 || JCS(manifest leaf index) || 0x00
                  || drand randomness (32) || Ethereum block hash (32) || Bitcoin block hash (32))
-T      = P − 86400 s + (beacon as a 256-bit big-endian integer mod 86400) s
+T      = P − 24 h + (beacon as a 256-bit big-endian integer mod 24) h
 ```
+T is a whole number of hours after P − 24 h: one of 24 cutoffs, on the same hourly clock the account rules run on, so a
+ballot is late exactly when it arrives in T's hour or after. If P is on the hour, so is T. `23 − (beacon mod 24)` is how many
+hours before the stage's last hour T falls.
 The manifest's index makes stages that close at the same P draw independent cutoffs. The beacon also gives the
 stage's Prio3 verify keys (15.5), so nobody knows them before every counted ballot was sent.
 
@@ -880,7 +884,7 @@ stage's Prio3 verify keys (15.5), so nobody knows them before every counted ball
   "drand": { "chain": <hex>, "round": <n>, "signature": <hex, 48 bytes>, "randomness": <hex> },
   "ethereum": { "number": <n>, "hash": "0x<hex>", "timestamp": <s> },
   "bitcoin": { "height": <n>, "hash": <hex>, "mediantime": <s> },
-  "beacon": <hex>, "cutoffAt": <T, ISO 8601 UTC, whole seconds> }
+  "beacon": <hex>, "cutoffAt": <T, ISO 8601 UTC> }
 ```
 `closesAt` must be a whole-second time. If a source is unavailable the ledger waits; it never substitutes one.
 
@@ -908,6 +912,8 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 
 ## Changelog
 
+- **Draft 8 (2026-12-15):** the hidden cutoff is a whole hour, `T = P − 24 h + (beacon mod 24) h` (section 16), so it falls on
+  the account rules' hourly clock.
 - **Draft 7 (2026-12-13):** the hidden cutoff `hidden-cutoff-v1` (section 16): T drawn after P from drand,
   Ethereum and Bitcoin, the beacon that also gives the verify keys, and the new `cutoff` entry.
 - **Draft 6 (2026-12-13):** halves are padded to one size per stage and aggregator before sealing (15.9),

@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { buildCutoff, checkCutoff, closesAtSeconds, cutoffSeconds, drandRoundAt, drandRoundTime, DRAND_QUICKNET, type CutoffBody } from '../src/cutoff.ts'
+import {
+  buildCutoff, checkCutoff, closesAtSeconds, cutoffHour, cutoffHoursBeforeLast, cutoffSeconds, drandRoundAt, drandRoundTime, DRAND_QUICKNET, type CutoffBody,
+} from '../src/cutoff.ts'
 import { validateEnvelope } from '../src/envelope.ts'
 
 const real = JSON.parse(readFileSync(new URL('./vectors/cutoff-v1.json', import.meta.url), 'utf8')) as CutoffBody
@@ -17,6 +19,19 @@ test('a real cutoff entry checks, validates, and T lies in the 24 hours before P
   assert.ok(t >= p - 86_400 && t < p)
   // buildCutoff from the same sources gives the same entry
   assert.deepEqual(await buildCutoff({ manifest: real.manifest, closesAt: real.closesAt, drand: real.drand, ethereum: real.ethereum, bitcoin: real.bitcoin }), real)
+})
+
+test('T is a whole hour: k hours after P - 24 h, 23 - k before the last hour', () => {
+  assert.equal(real.cutoffAt, '2026-12-12T10:00:00Z')
+  assert.equal(cutoffHour(real.beacon), 16)
+  assert.equal(cutoffHoursBeforeLast(real.beacon), 7)
+  const p = closesAtSeconds(real.closesAt)!
+  for (let i = 0; i < 48; i++) {
+    const beacon = i.toString(16).padStart(64, '0')
+    const t = cutoffSeconds(p, beacon)
+    assert.equal((t - (p - 86_400)) % 3600, 0)
+    assert.equal(t, p - 3600 - cutoffHoursBeforeLast(beacon) * 3600, 'the last hour starts at P - 1 h')
+  }
 })
 
 test('the drand round is the first at or after P', () => {
@@ -38,7 +53,8 @@ test('every change is caught', async () => {
   await bad((b) => ({ ...b, bitcoin: { ...b.bitcoin, mediantime: 1 } }), /median time past/)
   await bad((b) => ({ ...b, ethereum: { ...b.ethereum, hash: '0x' + '11'.repeat(32) } }), /beacon does not follow/)
   await bad((b) => ({ ...b, bitcoin: { ...b.bitcoin, hash: '22'.repeat(32) } }), /beacon does not follow/)
-  await bad((b) => ({ ...b, cutoffAt: '2026-12-12T07:50:17Z' }), /cutoffAt does not follow/)
+  await bad((b) => ({ ...b, cutoffAt: '2026-12-12T11:00:00Z' }), /cutoffAt does not follow/)
+  await bad((b) => ({ ...b, cutoffAt: '2026-12-12T10:00:01Z' }), /cutoffAt does not follow/)
   assert.deepEqual(await checkCutoff(real.manifest, '2026-12-12T18:00:00.500Z', real), ['the manifest\'s closesAt is not a whole-second time'])
   // the same sources for another stage give another beacon, so stages closing together get independent cutoffs
   const other = await buildCutoff({ manifest: real.manifest + 1, closesAt: real.closesAt, drand: real.drand, ethereum: real.ethereum, bitcoin: real.bitcoin })
