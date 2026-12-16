@@ -1,0 +1,83 @@
+import { fromBase64Url } from './bytes.ts'
+import { CUTOFF_SCHEME } from './cutoff.ts'
+import type { Envelope } from './envelope.ts'
+import { TALLY_SCHEME, checkTablePlan, tablePlanOf, type TableFieldLevel } from './tally.ts'
+
+/**
+ * SPEC.md 15.11: a stage's manifest under the bound record. It carries the table plan (15.1) and the keys of the roles the
+ * phone seals to (A, B, Intake), and none of the row schemes' fields (groups, a row key, admission keys): eligibility is R's.
+ * Appendix A's ladders other than `area` are fixed here, so every stage builds them from one definition.
+ */
+
+export const BOUND_SCHEMES = { record: 'bound-record-v1', tally: TALLY_SCHEME, cutoff: CUTOFF_SCHEME, disclosure: 'sdc-kl-v1' } as const
+
+/** X-Wing public keys are 1216 bytes. */
+export const XWING_PUBLIC_KEY_SIZE = 1216
+
+export type RoleKey = { hpke: string; attestation?: string }
+export type IntakeKeys = RoleKey & { ohttp: string; receipts: string[]; quorum: number }
+export type StageRoles = { a: RoleKey; b: RoleKey; intake: IntakeKeys }
+
+const level = (name: string, values: string[], parents?: number[]): TableFieldLevel => (parents ? { level: name, values, parents } : { level: name, values })
+
+const AGE_5Y = ['16-19', '20-24', '25-29', '30-34', '35-39', '40-44', '45-49', '50-54', '55-59', '60-64', '65-69', '70-74', '75-79', '80-84', '85+']
+const AGE_10Y = ['16-19', '20-29', '30-39', '40-49', '50-59', '60-69', '70-79', '80+']
+const AGE_20Y = ['16-39', '40-59', '60-79', '80+']
+
+/** The 19 ONS 2021 ethnic groups (England and Wales), in the ONS order, each with its broad group. */
+const ETHNICITY: [string, string][] = [
+  ['bangladeshi', 'asian'], ['chinese', 'asian'], ['indian', 'asian'], ['pakistani', 'asian'], ['asian-other', 'asian'],
+  ['african', 'black'], ['caribbean', 'black'], ['black-other', 'black'],
+  ['white-and-asian', 'mixed'], ['white-and-black-african', 'mixed'], ['white-and-black-caribbean', 'mixed'], ['mixed-other', 'mixed'],
+  ['white-british', 'white'], ['irish', 'white'], ['gypsy-or-irish-traveller', 'white'], ['roma', 'white'], ['white-other', 'white'],
+  ['arab', 'other'], ['other', 'other'],
+]
+const BROAD = ['asian', 'black', 'mixed', 'white', 'other']
+
+/** Appendix A's ladders for Great Britain, as `tableFields` entries (area comes from the franchise's constituency set). */
+export const GB_LADDERS: Record<'age' | 'sex' | 'ethnicity', TableFieldLevel[]> = {
+  age: [
+    level('5y', AGE_5Y, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]),
+    level('10y', AGE_10Y, [0, 0, 0, 1, 1, 2, 2, 3]),
+    level('20y', AGE_20Y),
+  ],
+  sex: [level('value', ['female', 'male', 'other'])],
+  ethnicity: [
+    level('detailed', ETHNICITY.map(([v]) => v), ETHNICITY.map(([, b]) => BROAD.indexOf(b))),
+    level('broad', BROAD),
+  ],
+}
+
+/**
+ * Problems with a bound-record stage's manifest beyond its schema (15.11): its schemes, its table plan, its roles' keys, and
+ * whole-hour times (the account rules and the hidden cutoff run on an hourly clock). Empty when it is sound.
+ */
+export function checkBoundManifest(manifest: Envelope): string[] {
+  const out: string[] = []
+  const s = manifest.schemes ?? {}
+  for (const [k, v] of Object.entries(BOUND_SCHEMES)) if (s[k] !== v) out.push(`schemes.${k} must be ${v}`)
+  const b = manifest.body
+  const plan = tablePlanOf(manifest)
+  if (!plan) out.push('a bound-record stage declares its tableFields and tables (15.1)')
+  else for (const p of checkTablePlan(plan, b.disclosure?.ladders ?? {})) out.push(`table plan: ${p}`)
+  for (const f of ['opensAt', 'closesAt']) {
+    const ms = Date.parse(b[f])
+    if (!Number.isFinite(ms) || ms % 3_600_000 !== 0) out.push(`${f} must be on the hour`)
+  }
+  if (Date.parse(b.closesAt) - Date.parse(b.opensAt) < 24 * 3_600_000) out.push('a stage runs at least the 24 hours its cutoff can fall in')
+  const key = (x: unknown, what: string) => {
+    let ok = false
+    try { ok = typeof x === 'string' && fromBase64Url(x).length === XWING_PUBLIC_KEY_SIZE } catch { ok = false }
+    if (!ok) out.push(`${what} must be an X-Wing public key (${XWING_PUBLIC_KEY_SIZE} bytes)`)
+  }
+  const r = b.roles as StageRoles | undefined
+  if (!r) out.push('a bound-record stage names its roles\' keys')
+  else {
+    key(r.a?.hpke, 'roles.a.hpke')
+    key(r.b?.hpke, 'roles.b.hpke')
+    key(r.intake?.hpke, 'roles.intake.hpke')
+    if (new Set([r.a?.hpke, r.b?.hpke, r.intake?.hpke]).size !== 3) out.push('A, B and Intake have three different keys')
+    if (!r.intake?.receipts?.length || !(r.intake.quorum >= 1 && r.intake.quorum <= r.intake.receipts.length)) out.push('Intake needs receipt keys and a quorum between 1 and their number')
+  }
+  return out
+}

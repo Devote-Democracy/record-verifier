@@ -1,0 +1,60 @@
+// A bound-record stage's manifest (SPEC.md 15.11): built from Appendix A's ladders, with its roles' keys and no row-era
+// fields; each departure is caught by the schema or by checkBoundManifest.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Envelope } from '../src/envelope.ts'
+import { validateEnvelope } from '../src/envelope.ts'
+import { BOUND_SCHEMES, GB_LADDERS, checkBoundManifest } from '../src/manifest_bound.ts'
+import { blobSize } from '../src/intake.ts'
+import { tablePlanOf } from '../src/tally.ts'
+import { testRoles } from './support/roles.ts'
+
+const area = [
+  { level: 'constituency', values: ['E14000530', 'E14000531', 'S14000001', 'W07000041'], parents: [0, 0, 1, 2] },
+  { level: 'region', values: ['E12000007', 'S92000003', 'W92000004'], parents: [0, 1, 2] },
+  { level: 'nation', values: ['E92000001', 'S92000003', 'W92000004'] },
+]
+const manifest = (over: Record<string, unknown> = {}, schemes: Record<string, unknown> = BOUND_SCHEMES): Envelope => ({
+  v: 1, type: 'manifest', schemes,
+  body: {
+    stageId: 's1', billKey: 'gb-hoc-bill-1', legislation: { id: 'b1', jurisdiction: 'gb', title: 'Example Bill' }, stage: { id: 's1', label: 'Second reading' },
+    opensAt: '2026-12-20T09:00:00Z', closesAt: '2026-12-27T18:00:00Z', choices: ['aye', 'no', 'abstain'], franchises: ['gb-ukparl'],
+    disclosure: { k: 100, l: 2, minChoiceSupport: 10, ladders: { area: ['constituency', 'region', 'nation'], age: ['5y', '10y', '20y'], sex: ['value'], ethnicity: ['detailed', 'broad'] } },
+    carryFrom: [], retentionUntil: '2028-12-27T18:00:00Z',
+    tableFields: { area, ...GB_LADDERS },
+    tables: [{ id: 'totals', fields: [] }, { id: 'area', fields: ['area'] }, { id: 'age', fields: ['age'] }, { id: 'sex', fields: ['sex'] }, { id: 'ethnicity', fields: ['ethnicity'] }],
+    roles: testRoles(),
+    ...over,
+  },
+})
+
+test('a v19 stage manifest validates and checks', () => {
+  const m = manifest()
+  const r = validateEnvelope(m)
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.deepEqual(checkBoundManifest(m), [])
+  assert.equal(GB_LADDERS.ethnicity[0]!.values.length, 19)
+  assert.equal(GB_LADDERS.age[0]!.values.length, 15)
+  // the whole plan fits one blob size class a phone can send
+  assert.ok(blobSize(tablePlanOf(m)!) <= 256 * 1024)
+})
+
+test('row-era fields are refused, and roles are required', () => {
+  assert.equal(validateEnvelope(manifest({ groupRoots: {} })).ok, false)
+  assert.equal(validateEnvelope(manifest({ encryption: { keyId: 'k', publicKey: 'AAAA' } })).ok, false)
+  assert.equal(validateEnvelope(manifest({ roles: undefined })).ok, false)
+  assert.equal(validateEnvelope(manifest({ tables: undefined })).ok, false)
+})
+
+test('the checks: schemes, whole hours, a day at least, three different keys, a receipt quorum', () => {
+  const has = (m: Envelope, re: RegExp) => assert.ok(checkBoundManifest(m).some((p) => re.test(p)), `${re}: ${checkBoundManifest(m).join('; ')}`)
+  has(manifest({}, { ...BOUND_SCHEMES, cutoff: undefined }), /schemes\.cutoff/)
+  has(manifest({ closesAt: '2026-12-27T18:30:00Z' }), /closesAt must be on the hour/)
+  has(manifest({ opensAt: '2026-12-27T00:00:00Z' }), /at least the 24 hours/)
+  const roles = testRoles()
+  has(manifest({ roles: { ...roles, b: roles.a } }), /three different keys/)
+  has(manifest({ roles: { ...roles, a: { hpke: 'AAAA' } } }), /roles\.a\.hpke/)
+  has(manifest({ roles: { ...roles, intake: { ...roles.intake, quorum: 2 } } }), /quorum/)
+  const badParents = { ...GB_LADDERS, age: [{ ...GB_LADDERS.age[0]!, parents: [9] }, GB_LADDERS.age[1]!, GB_LADDERS.age[2]!] }
+  has(manifest({ tableFields: { area, ...badParents } }), /table plan/)
+})

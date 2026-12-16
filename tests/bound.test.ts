@@ -6,6 +6,7 @@ import {
   openView, shardOf, type BoundRecord, type ChainLeaf, type ChainShard, type ReceivedBallot, type ReceivedBody,
 } from '../src/bound.ts'
 import { fromHex, toBase64Url, toHex } from '../src/bytes.ts'
+import { testRoles } from './support/roles.ts'
 import { commitment, type Commitments } from '../src/commitment.ts'
 import { validateEnvelope, type Envelope } from '../src/envelope.ts'
 import { recountStage } from '../src/recount.ts'
@@ -258,11 +259,12 @@ test('audit: all shards hash to the root and hold leafCount leaves', async () =>
 const boundManifest = (tally = 'prio3-bound-v1'): Envelope => ({
   v: 1,
   type: 'manifest',
-  schemes: { admission: 'devote-issued-v1', encryption: 'hpke-xwing-v1', tally, record: 'bound-record-v1' },
+  schemes: { tally, record: 'bound-record-v1', cutoff: 'hidden-cutoff-v1', disclosure: 'sdc-kl-v1' },
   body: {
     stageId: 's1', billKey: 'gb-hoc-bill-1', legislation: { id: 'b1', jurisdiction: 'gb', title: 'Example Bill' }, stage: { id: 's1', label: 'Second reading' },
-    opensAt: '2026-11-01T09:00Z', closesAt: '2026-11-08T09:00Z', choices: CHOICES, franchises: ['gb-ukparl'], groupRoots: {},
-    encryption: { keyId: 'k1', publicKey: 'AAAA' }, disclosure: { k: 100, l: 2, ladders: {} }, admissionKeys: [{ keyId: 'a1', publicKey: 'AAAA' }], carryFrom: [], retentionUntil: '2028-11-08T09:00Z',
+    opensAt: '2026-11-01T09:00Z', closesAt: '2026-11-08T09:00Z', choices: CHOICES, franchises: ['gb-ukparl'],
+    disclosure: { k: 100, l: 2, ladders: {} }, carryFrom: [], retentionUntil: '2028-11-08T09:00Z',
+    tableFields: {}, tables: [{ id: 'totals', fields: [] }], roles: testRoles(),
   },
 })
 

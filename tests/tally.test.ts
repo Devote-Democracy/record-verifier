@@ -2,6 +2,7 @@
 // arrival, verify at T with the beacon's key, exchange verifier lists and sum; B publishes under the disclosure
 // rules; anyone checks the entry; a voter's reader re-shards. Bad phones and a bad aggregator are planted.
 import assert from 'node:assert/strict'
+import { testRoles } from './support/roles.ts'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { ballotDigest, buildChainLeaf, buildReceivedTree, chainSlot, checkBoundRecord, shardOf, type BoundRecord } from '../src/bound.ts'
@@ -162,12 +163,12 @@ function stageLog(tally: Envelope, earlierPlan: TablePlan = plan): { index: numb
   const manifest = (stageId: string, carryFrom: string[], p: TablePlan): Envelope => ({
     v: 1,
     type: 'manifest',
-    schemes: { admission: 'devote-issued-v1', encryption: 'hpke-xwing-v1', tally: TALLY_SCHEME, record: 'bound-record-v1', disclosure: 'sdc-kl-v1' },
+    schemes: { tally: TALLY_SCHEME, record: 'bound-record-v1', cutoff: 'hidden-cutoff-v1', disclosure: 'sdc-kl-v1' },
     body: {
       stageId, billKey: 'gb-hoc-bill-1', legislation: { id: 'b1', jurisdiction: 'gb', title: 'Example Bill' }, stage: { id: stageId, label: stageId },
-      opensAt: '2026-11-01T09:00Z', closesAt: '2026-11-08T09:00Z', choices: p.choices, franchises: ['gb-ukparl'], groupRoots: {},
-      encryption: { keyId: 'k1', publicKey: 'AAAA' }, disclosure: { k: disclosure.k, l: disclosure.l, minChoiceSupport: 1, maxWithheldShare: disclosure.maxWithheldShare, ladders: LADDERS },
-      admissionKeys: [{ keyId: 'a1', publicKey: 'AAAA' }], carryFrom, retentionUntil: '2028-11-08T09:00Z', tableFields: p.tableFields, tables: p.tables,
+      opensAt: '2026-11-01T09:00Z', closesAt: '2026-11-08T09:00Z', choices: p.choices, franchises: ['gb-ukparl'],
+      disclosure: { k: disclosure.k, l: disclosure.l, minChoiceSupport: 1, maxWithheldShare: disclosure.maxWithheldShare, ladders: LADDERS },
+      carryFrom, retentionUntil: '2028-11-08T09:00Z', tableFields: p.tableFields, tables: p.tables, roles: testRoles(),
     },
   })
   const received = (m: number): Envelope => ({ v: 1, type: 'received', body: { manifest: m, root: 'ab'.repeat(32), shardBits: 0, leafCount: 40 } })

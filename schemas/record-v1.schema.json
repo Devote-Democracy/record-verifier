@@ -13,7 +13,10 @@
     "body": { "type": "object" }
   },
   "allOf": [
-    { "if": { "properties": { "type": { "const": "manifest" } } }, "then": { "required": ["schemes"], "properties": { "body": { "$ref": "#/$defs/manifest" } } } },
+    { "if": { "properties": { "type": { "const": "manifest" } } }, "then": { "required": ["schemes"], "properties": { "body": { "$ref": "#/$defs/manifest" } },
+      "if": { "required": ["schemes"], "properties": { "schemes": { "required": ["record"], "properties": { "record": { "const": "bound-record-v1" } } } } },
+      "then": { "properties": { "body": { "required": ["roles", "tableFields", "tables"], "not": { "anyOf": [{ "required": ["groupRoots"] }, { "required": ["encryption"] }, { "required": ["admissionKeys"] }] } } } },
+      "else": { "properties": { "body": { "required": ["groupRoots", "encryption", "admissionKeys"] } } } } },
     { "if": { "properties": { "type": { "const": "admission" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/admission" } } } },
     { "if": { "properties": { "type": { "const": "revocation" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/revocation" } } } },
     { "if": { "properties": { "type": { "const": "ballot" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/ballot" } } } },
@@ -63,7 +66,7 @@
     },
     "manifest": {
       "type": "object",
-      "required": ["stageId", "billKey", "legislation", "stage", "opensAt", "closesAt", "choices", "franchises", "groupRoots", "encryption", "disclosure", "admissionKeys", "carryFrom", "retentionUntil"],
+      "required": ["stageId", "billKey", "legislation", "stage", "opensAt", "closesAt", "choices", "franchises", "disclosure", "carryFrom", "retentionUntil"],
       "additionalProperties": false,
       "properties": {
         "stageId": { "$ref": "#/$defs/id" },
@@ -153,7 +156,24 @@
             "snapshotShare": { "type": "number", "minimum": 0, "maximum": 1 }
           }
         },
-        "retentionUntil": { "$ref": "#/$defs/isoTime" }
+        "retentionUntil": { "$ref": "#/$defs/isoTime" },
+        "roles": {
+          "type": "object",
+          "description": "bound-record-v1 (SPEC.md 15.11): the keys the phone seals a ballot's halves and blob to, as the roles' attested instances made them.",
+          "required": ["a", "b", "intake"],
+          "additionalProperties": false,
+          "properties": {
+            "a": { "type": "object", "required": ["hpke"], "additionalProperties": false, "properties": { "hpke": { "$ref": "#/$defs/b64u" }, "attestation": { "type": "string", "maxLength": 16384 } } },
+            "b": { "type": "object", "required": ["hpke"], "additionalProperties": false, "properties": { "hpke": { "$ref": "#/$defs/b64u" }, "attestation": { "type": "string", "maxLength": 16384 } } },
+            "intake": {
+              "type": "object", "required": ["hpke", "ohttp", "receipts", "quorum"], "additionalProperties": false,
+              "properties": {
+                "hpke": { "$ref": "#/$defs/b64u" }, "attestation": { "type": "string", "maxLength": 16384 }, "ohttp": { "$ref": "#/$defs/b64u" },
+                "receipts": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/b64u" } }, "quorum": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        }
       }
     },
     "admission": {

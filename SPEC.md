@@ -1,10 +1,10 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 8**, 2026-12-15. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 9**, 2026-12-16. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
-draft 8 draws as a whole hour.
+draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists.
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -848,6 +848,27 @@ shuffled batches of a constant size at a constant rate, topped up with padding; 
 doesn't open. Each batch says how far Intake's arrivals have been delivered, and an aggregator doesn't start a
 stage's verification until that mark has passed the stage's close.
 
+### 15.11 The stage's manifest
+
+A stage under the bound record declares `schemes` `{ "record": "bound-record-v1", "tally": "prio3-bound-v1",
+"cutoff": "hidden-cutoff-v1", "disclosure": "sdc-kl-v1" }`. Its manifest:
+- carries its table plan (15.1);
+- names the keys of the roles the phone seals to, as their attested instances made them:
+  ```json
+  "roles": { "a": { "hpke": <b64u>, "attestation"?: <token> }, "b": { "hpke": <b64u>, "attestation"?: <token> },
+             "intake": { "hpke": <b64u>, "attestation"?: <token>, "ohttp": <b64u, its key configuration>,
+                         "receipts": [<b64u SubjectPublicKeyInfo>], "quorum": <n> } }
+  ```
+  `hpke` is an X-Wing public key (1,216 bytes); A's, B's and Intake's are three different keys. A phone seals a ballot's halves
+  to A and B (15.9) and its blob to Intake (15.10), and checks Intake's receipts against `receipts` and `quorum`. Each
+  `attestation` binds the role's public keys to the image that made them; it is evidence, and the instance list on Ethereum
+  supersedes it when that exists;
+- has none of the row schemes' fields (`groupRoots`, `encryption`, `admissionKeys`): who may vote is R's, through labels;
+- opens and closes on the hour, and runs at least 24 hours, since the account rules count hours and the cutoff falls in the
+  last 24 (section 16).
+
+`checkBoundManifest` checks what the schema can't: the schemes, the plan, the keys, the hours.
+
 ## 16. The hidden cutoff (`hidden-cutoff-v1`)
 
 A stage under this scheme (manifest `schemes.cutoff = "hidden-cutoff-v1"`) publishes P, its `closesAt`, and not its
@@ -904,14 +925,17 @@ Phones, the enclave and published tables use these names and values.
 | Field or dimension | Levels, finest first | Values |
 |---|---|---|
 | `area` | `constituency`, `region`, `nation` | ONS GSS codes for the franchise's constituency set; `region` is the ONS region (E12…) in England and the nation code in Scotland, Wales and Northern Ireland; `nation` is E92000001, W92000004, S92000003 or N92000002 |
-| `age` | `5y`, `10y`, `20y` | `5y`: `16-19`, `20-24`, `25-29`, …, `80-84`, `85+`. `10y`: `16-19`, `20-29`, `30-39`, …, `70-79`, `80+`. `20y`: `16-39`, `40-59`, `60-79`, `80+` |
+| `age` | `5y`, `10y`, `20y` | `5y`: `16-19`, `20-24`, `25-29`, `30-34`, `35-39`, `40-44`, `45-49`, `50-54`, `55-59`, `60-64`, `65-69`, `70-74`, `75-79`, `80-84`, `85+`. `10y`: `16-19`, `20-29`, `30-39`, `40-49`, `50-59`, `60-69`, `70-79`, `80+`. `20y`: `16-39`, `40-59`, `60-79`, `80+` |
 | `sex` | `value` | `female`, `male`, `other` (as on the identity document) |
-| `ethnicity` | `detailed`, `broad` | `detailed`: the 19 ONS 2021 categories as lowercase slugs; `broad`: `asian`, `black`, `mixed`, `white`, `other` |
+| `ethnicity` | `detailed`, `broad` | `detailed`, the 19 ONS 2021 groups in ONS order, each under its broad group: `bangladeshi`, `chinese`, `indian`, `pakistani`, `asian-other` (asian); `african`, `caribbean`, `black-other` (black); `white-and-asian`, `white-and-black-african`, `white-and-black-caribbean`, `mixed-other` (mixed); `white-british`, `irish`, `gypsy-or-irish-traveller`, `roma`, `white-other` (white); `arab`, `other` (other). `broad`: `asian`, `black`, `mixed`, `white`, `other` |
 
-Self-declared dimensions (ethnicity and others) are sent only with the voter's explicit consent.
+Self-declared dimensions (ethnicity and others) are sent only with the voter's explicit consent. The age, sex and ethnicity
+ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
 
+- **Draft 9 (2026-12-16):** a bound-record stage's manifest (15.11): its four schemes, its roles' keys (`roles`), no row-era
+  fields, whole-hour times; Appendix A lists every age band and the 19 ethnic groups.
 - **Draft 8 (2026-12-15):** the hidden cutoff is a whole hour, `T = P − 24 h + (beacon mod 24) h` (section 16), so it falls on
   the account rules' hourly clock.
 - **Draft 7 (2026-12-13):** the hidden cutoff `hidden-cutoff-v1` (section 16): T drawn after P from drand,
