@@ -104,3 +104,48 @@ export async function verifyCheckpoint(noteText: string, logKey: Verifier, expec
 export async function anchorDigest(noteText: string): Promise<string> {
   return toHex(await sha256(utf8(parseNote(noteText).text)))
 }
+
+// ---- C2SP tlog-cosignature: a witness's timestamped cosignature (cosignature/v1, algorithm byte 0x04) ----
+
+const COSIGNATURE_V1 = 0x04
+
+/** Parses a witness's verifier key: "<name>+<8 hex key id>+<base64(0x04 || 32-byte key)>". */
+export async function parseCosignatureKey(vkey: string): Promise<Verifier> {
+  const first = vkey.indexOf('+')
+  const second = vkey.indexOf('+', first + 1)
+  if (first <= 0 || second < 0) throw new TypeError('verifier key must be name+keyid+key')
+  const name = vkey.slice(0, first)
+  const raw = fromBase64(vkey.slice(second + 1))
+  if (raw.length !== 33 || raw[0] !== COSIGNATURE_V1) throw new TypeError('not a cosignature/v1 key')
+  const keyId = (await sha256(concat(utf8(name), new Uint8Array([0x0a, COSIGNATURE_V1]), raw.subarray(1)))).subarray(0, 4)
+  if (toHex(keyId) !== vkey.slice(first + 1, second).toLowerCase()) throw new TypeError('verifier key id does not match the key')
+  return { name, keyId, publicKey: raw.subarray(1) }
+}
+
+/**
+ * The time (seconds since the epoch) at which `witness` cosigned this checkpoint note, or null if it carries no valid
+ * cosignature/v1 by it. The signature is over "cosignature/v1\ntime <t>\n" || the note's text; it is key id (4 bytes) ||
+ * t (u64 big-endian) || Ed25519 signature (64 bytes).
+ */
+export async function cosignatureTime(note: string, witness: Verifier): Promise<number | null> {
+  let parsed: SignedNote
+  try { parsed = parseNote(note) } catch { return null }
+  for (const s of parsed.signatures) {
+    if (s.name !== witness.name || !equalBytes(s.keyId, witness.keyId) || s.signature.length !== 72) continue
+    const t = new DataView(s.signature.buffer, s.signature.byteOffset, 8).getBigUint64(0)
+    if (t > BigInt(Number.MAX_SAFE_INTEGER)) continue
+    const time = Number(t)
+    if (await ed25519Verify(witness.publicKey, s.signature.subarray(8), utf8(`cosignature/v1\ntime ${time}\n${parsed.text}`))) return time
+  }
+  return null
+}
+
+/**
+ * When entry `index` was first witnessed (SPEC.md 17.2): the earliest cosignature time, as ISO 8601, among the witnessed
+ * checkpoints that include it (size > index); null if none does.
+ */
+export function witnessedAt(index: number, checkpoints: { size: number; time: number }[]): string | null {
+  let best: number | null = null
+  for (const c of checkpoints) if (c.size > index && (best === null || c.time < best)) best = c.time
+  return best === null ? null : new Date(best * 1000).toISOString()
+}

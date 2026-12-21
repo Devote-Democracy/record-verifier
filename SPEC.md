@@ -996,6 +996,11 @@ Two entry types, both under `schemes.stance = "stance-v1"`.
 - **The lock.** A stance entry counts only if a witnessed checkpoint whose time is at most the stage's `stanceLockAt`
   includes it. The log MUST refuse stance entries for a stage once its `L` has passed. A stance entry that breaks this, or
   any rule above, is invalid and never counts.
+- **Witnessed checkpoints.** A checkpoint is witnessed when it carries a C2SP tlog-cosignature (`cosignature/v1`) by a
+  witness the reader trusts; its time is that cosignature's timestamp. A log with `stance-v1` stages MUST keep every
+  checkpoint it publishes with a cosignature, unchanged and for ever, at `checkpoints/<tree size, decimal>` beside its
+  tiles. An entry's **witnessed time** is the earliest time among the witnessed checkpoints whose size is above its leaf
+  index (every later checkpoint includes it, since the log only grows).
 - Reasons, statements and other material stay off the log: only the choice and its signature are recorded.
 
 **The stance in force.** For collective `c` and stage `s`:
