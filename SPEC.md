@@ -980,9 +980,9 @@ Two entry types, both under `schemes.stance = "stance-v1"`.
 - `keys` (one to eight) are the stance keys of the collective's admins, each made in a device's secure hardware. A later
   `collective` entry with the same id replaces the keys; `status: closed` ends the collective, and its stances stop counting
   for every stage whose `L` is after the closing entry.
-- `admission.sig` is the publisher's admission key (`devote-issued-v1`) over
-  `"devote-record/collective/v1" || 0x00 || JCS(body without admission)`, raw `r || s`. It vouches that the collective's
-  account exists, not for its stances.
+- `admission.sig` is an Ed25519 signature by the publisher's admission key (section 11; `keyId` names one of its keys)
+  over `"devote-record/collective/v1" || 0x00 || JCS(body without admission)`. It vouches that the collective's account
+  exists, not for its stances.
 
 **`stance`** is one collective's choice on one stage:
 ```json

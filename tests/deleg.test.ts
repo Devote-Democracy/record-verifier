@@ -18,6 +18,13 @@ const plan: TablePlan = {
 }
 const M = 11
 
+async function ed25519() {
+  const k = await crypto.subtle.generateKey({ name: 'Ed25519' }, false, ['sign', 'verify']) as CryptoKeyPair
+  const publicKey = toBase64Url(new Uint8Array(await crypto.subtle.exportKey('raw', k.publicKey)))
+  const sign = async (m: Uint8Array) => toBase64Url(new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, k.privateKey, m as BufferSource)))
+  return { publicKey, keyId: 'adm-1', sign }
+}
+
 async function p256() {
   const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])
   const spki = new Uint8Array(await crypto.subtle.exportKey('spki', k.publicKey))
@@ -42,7 +49,7 @@ test('a delegation manifest: sorted topics, its lock, its plan key; a bill keeps
 })
 
 test('stances count only signed, admitted, active and witnessed by the lock; carry fills later stages of the bill', async () => {
-  const admission = await p256()
+  const admission = await ed25519()
   const admin = await p256()
   const reg = async (index: number, status: 'active' | 'closed', witnessedAt: string): Promise<Witnessed<CollectiveBody>> => {
     const body: CollectiveBody = { collective: 'greens', status, keys: [{ keyId: admin.keyId, spki: admin.spki }], admission: { keyId: admission.keyId, sig: '' } }
@@ -62,7 +69,7 @@ test('stances count only signed, admitted, active and witnessed by the lock; car
   const forged = await stance(13, 10, 'no', '2027-01-03T00:00:00Z')
   forged.body.choice = 'abstain'
   const { counting, invalid } = await countingStances({
-    admissionKeys: [{ keyId: admission.keyId, spki: admission.spki }], stages,
+    admissionKeys: [{ keyId: admission.keyId, publicKey: admission.publicKey }], stages,
     collectives: [await reg(1, 'active', '2027-01-01T00:00:00Z')],
     stances: [
       await stance(11, 10, 'aye', '2027-01-03T00:00:00Z'),
@@ -74,12 +81,12 @@ test('stances count only signed, admitted, active and witnessed by the lock; car
   assert.deepEqual(invalid.map((x) => x.index), [12, 13])
   assert.equal(stanceInForce(counting, stages, 'greens', 20), 'aye', 'stance carry to the next stage')
   const noCarry = await countingStances({
-    admissionKeys: [{ keyId: admission.keyId, spki: admission.spki }], stages,
+    admissionKeys: [{ keyId: admission.keyId, publicKey: admission.publicKey }], stages,
     collectives: [await reg(1, 'active', '2027-01-01T00:00:00Z')], stances: [await stance(11, 10, 'aye', '2027-01-03T00:00:00Z', false)],
   })
   assert.equal(stanceInForce(noCarry.counting, stages, 'greens', 20), null, 'carry: false stops it')
   const closed = await countingStances({
-    admissionKeys: [{ keyId: admission.keyId, spki: admission.spki }], stages,
+    admissionKeys: [{ keyId: admission.keyId, publicKey: admission.publicKey }], stages,
     collectives: [await reg(1, 'active', '2027-01-01T00:00:00Z'), await reg(2, 'closed', '2027-02-01T00:00:00Z')],
     stances: [await stance(21, 20, 'no', '2027-02-02T00:00:00Z')],
   })

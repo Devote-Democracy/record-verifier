@@ -2,6 +2,7 @@ import { concat, equalBytes, fromBase64Url, toBase64Url, toHex } from './bytes.t
 import { canonicalize, utf8 } from './canonical.ts'
 import { commitment, type Commitments, type FieldValue } from './commitment.ts'
 import { sha256 } from './hash.ts'
+import { ed25519Verify } from './note.ts'
 import {
   DELEG_CHAIN, ballotDigest, buildReceivedTree, chainSlot, chainStart, openView, sealView, shardOf, verifyShard,
   type ChainLeaf, type ChainShard, type ReceivedBody, type RecordVerdict,
@@ -106,7 +107,8 @@ export type DelegStage = { index: number; billKey: string; choices: string[]; st
  * while active, and admitted by `admissionKeys`. Returns stage index -> collective -> its stance, and the invalid entries.
  */
 export async function countingStances(input: {
-  collectives: Witnessed<CollectiveBody>[]; stances: Witnessed<StanceBody>[]; stages: DelegStage[]; admissionKeys: StanceKey[]
+  /** The publisher's admission keys (section 11): Ed25519, `publicKey` raw and base64url. */
+  collectives: Witnessed<CollectiveBody>[]; stances: Witnessed<StanceBody>[]; stages: DelegStage[]; admissionKeys: { keyId: string; publicKey: string }[]
 }): Promise<{ counting: Map<number, Map<string, { choice: string; carry: boolean; index: number }>>; invalid: { index: number; why: string }[] }> {
   const invalid: { index: number; why: string }[] = []
   const admitted: Witnessed<CollectiveBody>[] = []
@@ -115,7 +117,7 @@ export async function countingStances(input: {
     const okShape = ID.test(c.body.collective) && (c.body.status === 'active' || c.body.status === 'closed')
       && Array.isArray(c.body.keys) && c.body.keys.length >= 1 && c.body.keys.length <= 8
     if (!okShape) { invalid.push({ index: c.index, why: 'malformed collective entry' }); continue }
-    if (!k || !(await verifyP256(fromBase64Url(k.spki), fromBase64Url(c.body.admission.sig), collectivePayload(c.body)))) {
+    if (!k || !(await ed25519Verify(fromBase64Url(k.publicKey), fromBase64Url(c.body.admission.sig), collectivePayload(c.body)).catch(() => false))) {
       invalid.push({ index: c.index, why: 'the admission signature does not verify' }); continue
     }
     if (!(await Promise.all(c.body.keys.map(async (x) => x.keyId === (await keyIdOf(fromBase64Url(x.spki)))))).every(Boolean)) {
