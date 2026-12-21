@@ -34,7 +34,8 @@ export const ballotSigPayload = (m: { manifest: number; label: string; epoch: nu
 /** A voting device's id, as R names it: base64url(SHA-256(spki)). */
 export const deviceIdOf = async (spki: Uint8Array) => toBase64Url(await sha256(spki))
 
-export const encodeHalf = (h: HalfA | HalfB): Uint8Array => utf8(canonicalize(h))
+/** Any half's canonical JSON: 15.9's, or 17.3's version 2 A halves. */
+export const encodeHalf = (h: { role: 'a' | 'b' }): Uint8Array => utf8(canonicalize(h))
 
 /** The bytes a stage's tables put into one half: each table's nonce, public share and that aggregator's input share. */
 export function halfShareBytes(plan: TablePlan, role: 'a' | 'b'): number {
@@ -73,7 +74,7 @@ export function unpad(padded: Uint8Array, size: number): Uint8Array | null {
 }
 
 /** What gets sealed for a half's aggregator: its canonical JSON, padded to `halfSize`. */
-export const padHalf = (plan: TablePlan, h: HalfA | HalfB): Uint8Array => padTo(encodeHalf(h), halfSize(plan, h.role))
+export const padHalf = (plan: TablePlan, h: { role: 'a' | 'b' }): Uint8Array => padTo(encodeHalf(h), halfSize(plan, h.role))
 
 const B64U = /^[A-Za-z0-9_-]*$/
 const isUint = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
@@ -114,7 +115,7 @@ export function parseHalf(bytes: Uint8Array, role: 'a' | 'b'): HalfA | HalfB | n
 }
 
 /** A half's tables as the tally functions take them. */
-export function halfTables(h: HalfA | HalfB): Record<string, HalfTable> {
+export function halfTables(h: { tables: Record<string, TableHalfWire> }): Record<string, HalfTable> {
   return Object.fromEntries(Object.entries(h.tables).map(([t, x]) => [t, { nonce: fromBase64Url(x.nonce), publicShare: fromBase64Url(x.publicShare), inputShare: fromBase64Url(x.share) }]))
 }
 
