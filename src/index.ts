@@ -46,7 +46,7 @@ export {
 export { parseHalfA2, arriveA2, toHalfA2, makePartSet, type HalfA2, type HalfPart, type ArrivalA2 } from './parts.ts'
 export {
   XWING_ENC_SIZE, AEAD_TAG_SIZE, INTAKE_INFO, sealedHalfSize, blobSize, wireSize, encodeBlob, blobManifest, parseBlob,
-  intakeReceiptPayload, blobHash, intakeKeyId, verifyIntakeReceipt,
+  intakeReceiptPayload, blobHash, intakeKeyId, verifyIntakeReceipt, sealedReleaseSize,
   type SealedWire, type IntakeBlob, type IntakeReceipt,
 } from './intake.ts'
 export { Prio3Histogram, chunkLengthFor, PRIO3_HISTOGRAM_ID, NONCE_SIZE, VERIFY_KEY_SIZE, type VerifyState } from './prio3/prio3.ts'
@@ -56,4 +56,9 @@ export {
   buildCutoff, checkCutoff, cutoffAtMs, type CutoffBody,
 } from './cutoff.ts'
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
-export { BOUND_SCHEMES, DELEG_SCHEMES, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type StageRoles } from './manifest_bound.ts'
+export { BOUND_SCHEMES, DELEG_SCHEMES, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type ReleaseKeys, type StageRoles } from './manifest_bound.ts'
+export {
+  RELEASE_SCHEME, RELEASE_SEAL_SIZE, RELEASE_ANSWER_SIZE, RELEASE_MAX_DAYS, releaseSealInfo, releaseId, encodeReleaseSeal, parseReleaseSeal,
+  clampRelease, releasable, dayOf, dayMs, releaseRequest, parseReleaseRequest, releaseAnswer, parseReleaseAnswer, sealRecord, openRecord,
+  type ReleaseSeal,
+} from './release.ts'

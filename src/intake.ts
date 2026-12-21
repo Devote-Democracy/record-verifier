@@ -3,6 +3,7 @@ import { canonicalize, utf8 } from './canonical.ts'
 import { sha256 } from './hash.ts'
 import { halfSize, padTo, unpad } from './halves.ts'
 import type { TablePlan } from './tally.ts'
+import { RELEASE_SEAL_SIZE } from './release.ts'
 
 /**
  * SPEC.md 15.10: Intake's sealed ballot. The phone puts its two sealed halves (15.9) into one blob of a fixed size per
@@ -24,22 +25,26 @@ export const INTAKE_INFO = domain('intake')
 
 export type SealedWire = { enc: string; ct: string }
 /** The blob's plaintext before padding. `kind` is "ballot"; other kinds come with their features, at the same size. */
-export type IntakeBlob = { v: 1; kind: 'ballot'; manifest: number; a: SealedWire; b: SealedWire }
+export type IntakeBlob = { v: 1; kind: 'ballot'; manifest: number; a: SealedWire; b: SealedWire; r?: SealedWire }
 
 /** A sealed half's length on the wire: X-Wing's `enc`, then the padded half and the tag. */
 export const sealedHalfSize = (plan: TablePlan, role: 'a' | 'b') => XWING_ENC_SIZE + halfSize(plan, role) + AEAD_TAG_SIZE
 
+/** The V part's length on the wire (section 18): X-Wing's `enc`, then the padded seal and the tag. */
+export const sealedReleaseSize = XWING_ENC_SIZE + RELEASE_SEAL_SIZE + AEAD_TAG_SIZE
+
 /**
- * The blob's plaintext size for a stage: `65536 × ⌈(⌈4N/3⌉ + 1024) / 65536⌉`, N the two sealed halves' bytes. Every blob
- * for the stage is this long, so the relay and Intake see one size per stage.
+ * The blob's plaintext size for a stage: `65536 × ⌈(⌈4N/3⌉ + 1024) / 65536⌉`, N the two sealed halves' bytes, and the V
+ * part's when the stage declares `release-v1` (`release`). Every blob for the stage is this long, so the relay and Intake
+ * see one size per stage.
  */
-export function blobSize(plan: TablePlan): number {
-  const n = sealedHalfSize(plan, 'a') + sealedHalfSize(plan, 'b')
+export function blobSize(plan: TablePlan, release = false): number {
+  const n = sealedHalfSize(plan, 'a') + sealedHalfSize(plan, 'b') + (release ? sealedReleaseSize : 0)
   return 65536 * Math.ceil((Math.ceil((4 * n) / 3) + 1024) / 65536)
 }
 
 /** What goes on the wire for a stage: X-Wing's `enc` || the sealed, padded blob. */
-export const wireSize = (plan: TablePlan) => XWING_ENC_SIZE + blobSize(plan) + AEAD_TAG_SIZE
+export const wireSize = (plan: TablePlan, release = false) => XWING_ENC_SIZE + blobSize(plan, release) + AEAD_TAG_SIZE
 
 const isB64u = (x: unknown, len: number) => {
   if (typeof x !== 'string' || !/^[A-Za-z0-9_-]*$/.test(x)) return false
@@ -48,14 +53,13 @@ const isB64u = (x: unknown, len: number) => {
 const isSealed = (x: unknown, len: number): x is SealedWire => !!x && typeof x === 'object' && !Array.isArray(x)
   && Object.keys(x).sort().join() === 'ct,enc' && isB64u((x as SealedWire).enc, XWING_ENC_SIZE) && isB64u((x as SealedWire).ct, len)
 
-/** The blob's padded plaintext, ready to seal to Intake. */
-export function encodeBlob(plan: TablePlan, manifest: number, a: { enc: Uint8Array; ct: Uint8Array }, b: { enc: Uint8Array; ct: Uint8Array }): Uint8Array {
-  const blob: IntakeBlob = {
-    v: 1, kind: 'ballot', manifest,
-    a: { enc: toBase64Url(a.enc), ct: toBase64Url(a.ct) },
-    b: { enc: toBase64Url(b.enc), ct: toBase64Url(b.ct) },
-  }
-  return padTo(utf8(canonicalize(blob)), blobSize(plan))
+type Raw = { enc: Uint8Array; ct: Uint8Array }
+const wire = (x: Raw): SealedWire => ({ enc: toBase64Url(x.enc), ct: toBase64Url(x.ct) })
+
+/** The blob's padded plaintext, ready to seal to Intake. `r`, the V part, goes in exactly when the stage declares `release-v1`. */
+export function encodeBlob(plan: TablePlan, manifest: number, a: Raw, b: Raw, r?: Raw): Uint8Array {
+  const blob: IntakeBlob = { v: 1, kind: 'ballot', manifest, a: wire(a), b: wire(b), ...(r ? { r: wire(r) } : {}) }
+  return padTo(utf8(canonicalize(blob)), blobSize(plan, !!r))
 }
 
 /** The manifest a blob's plaintext names, read before its size can be checked (the size depends on the stage). */
@@ -70,18 +74,21 @@ export function blobManifest(plain: Uint8Array): number | null {
 
 /**
  * Intake's check of an opened blob (15.10): exactly the stage's size, zero padding, canonical JSON of exactly this shape,
- * and each sealed half exactly its sealed size. Null otherwise.
+ * and each sealed half exactly its sealed size; with `release` (the stage declares `release-v1`), also the V part. Null
+ * otherwise.
  */
-export function parseBlob(plan: TablePlan, manifest: number, plain: Uint8Array): { a: { enc: Uint8Array; ct: Uint8Array }; b: { enc: Uint8Array; ct: Uint8Array } } | null {
-  const json = unpad(plain, blobSize(plan))
+export function parseBlob(plan: TablePlan, manifest: number, plain: Uint8Array, release = false): { a: Raw; b: Raw; r?: Raw } | null {
+  const json = unpad(plain, blobSize(plan, release))
   if (!json) return null
   let x: Record<string, unknown>
   try { x = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(json)) } catch { return null }
   if (!x || typeof x !== 'object' || Array.isArray(x) || canonicalize(x) !== new TextDecoder().decode(json)) return null
-  if (Object.keys(x).sort().join() !== 'a,b,kind,manifest,v' || x['v'] !== 1 || x['kind'] !== 'ballot' || x['manifest'] !== manifest) return null
+  const keys = release ? 'a,b,kind,manifest,r,v' : 'a,b,kind,manifest,v'
+  if (Object.keys(x).sort().join() !== keys || x['v'] !== 1 || x['kind'] !== 'ballot' || x['manifest'] !== manifest) return null
   if (!isSealed(x['a'], halfSize(plan, 'a') + AEAD_TAG_SIZE) || !isSealed(x['b'], halfSize(plan, 'b') + AEAD_TAG_SIZE)) return null
+  if (release && !isSealed(x['r'], RELEASE_SEAL_SIZE + AEAD_TAG_SIZE)) return null
   const raw = (s: SealedWire) => ({ enc: fromBase64Url(s.enc), ct: fromBase64Url(s.ct) })
-  return { a: raw(x['a']), b: raw(x['b']) }
+  return { a: raw(x['a']), b: raw(x['b']), ...(release ? { r: raw(x['r'] as SealedWire) } : {}) }
 }
 
 /** A receipt from Intake: the stage, SHA-256 of the wire blob, the arrival time (ms), and its instances' signatures. */

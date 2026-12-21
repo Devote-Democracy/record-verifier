@@ -57,6 +57,7 @@
         "cutoff": { "type": "string" },
         "delegation": { "type": "string" },
         "stance": { "type": "string" },
+        "release": { "type": "string" },
         "anchor": { "type": "array", "items": { "type": "string" } },
         "dataStore": { "type": "array", "items": { "type": "string" } }
       }
@@ -184,6 +185,11 @@
                 "hpke": { "$ref": "#/$defs/b64u" }, "attestation": { "type": "string", "maxLength": 16384 }, "ohttp": { "$ref": "#/$defs/b64u" },
                 "receipts": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "$ref": "#/$defs/b64u" } }, "quorum": { "type": "integer", "minimum": 1 }
               }
+            },
+            "release": {
+              "type": "object", "required": ["hpke", "ohttp"], "additionalProperties": false,
+              "description": "release-v1 (SPEC.md 18): V's seal key and the OHTTP key configuration release requests go to.",
+              "properties": { "hpke": { "$ref": "#/$defs/b64u" }, "attestation": { "type": "string", "maxLength": 16384 }, "ohttp": { "$ref": "#/$defs/b64u" } }
             }
           }
         }

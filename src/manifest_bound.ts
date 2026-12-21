@@ -18,7 +18,9 @@ export const XWING_PUBLIC_KEY_SIZE = 1216
 
 export type RoleKey = { hpke: string; attestation?: string }
 export type IntakeKeys = RoleKey & { ohttp: string; receipts: string[]; quorum: number }
-export type StageRoles = { a: RoleKey; b: RoleKey; intake: IntakeKeys }
+/** V, the release role (section 18): its seal key and the OHTTP key configuration release requests go to. */
+export type ReleaseKeys = RoleKey & { ohttp: string }
+export type StageRoles = { a: RoleKey; b: RoleKey; intake: IntakeKeys; release?: ReleaseKeys }
 
 const level = (name: string, values: string[], parents?: number[]): TableFieldLevel => (parents ? { level: name, values, parents } : { level: name, values })
 
@@ -59,6 +61,7 @@ export function checkBoundManifest(manifest: Envelope): string[] {
   const s = manifest.schemes ?? {}
   const want = s.delegation !== undefined || s.record === DELEG_SCHEMES.record ? DELEG_SCHEMES : BOUND_SCHEMES
   for (const [k, v] of Object.entries(want)) if (s[k] !== v) out.push(`schemes.${k} must be ${v}`)
+  if (s.release !== undefined && s.release !== 'release-v1') out.push('schemes.release, when present, must be release-v1')
   const b = manifest.body
   const plan = tablePlanOf(manifest)
   if (!plan) out.push('a bound-record stage declares its tableFields and tables (15.1)')
@@ -81,6 +84,11 @@ export function checkBoundManifest(manifest: Envelope): string[] {
     key(r.intake?.hpke, 'roles.intake.hpke')
     if (new Set([r.a?.hpke, r.b?.hpke, r.intake?.hpke]).size !== 3) out.push('A, B and Intake have three different keys')
     if (!r.intake?.receipts?.length || !(r.intake.quorum >= 1 && r.intake.quorum <= r.intake.receipts.length)) out.push('Intake needs receipt keys and a quorum between 1 and their number')
+    if (s.release !== undefined) {
+      key(r.release?.hpke, 'roles.release.hpke')
+      if (typeof r.release?.ohttp !== 'string' || !r.release.ohttp) out.push('roles.release.ohttp is V\'s OHTTP key configuration')
+      if (new Set([r.a?.hpke, r.b?.hpke, r.intake?.hpke, r.release?.hpke]).size !== 4) out.push('V has a key of its own')
+    } else if (r.release !== undefined) out.push('roles.release needs schemes.release')
   }
   return out
 }

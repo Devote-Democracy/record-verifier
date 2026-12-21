@@ -1,10 +1,10 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 10**, 2026-12-21. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 11**, 2026-12-21. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
-draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17).
+draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -836,7 +836,9 @@ and sealed with `hpke-xwing-v1` to Intake's key with `info = "devote-record/inta
 this size, so neither the relay nor Intake learns anything from a length. Stages with plans of different sizes
 can have different blob sizes, which the relay sees; the stage opener keeps stages that are open together in
 one size where it can. `kind` is `ballot`; other kinds (test ballots, cover traffic) come with their features,
-at the same size.
+at the same size. A stage that declares `release-v1` (section 18) adds a third member, `"r": { "enc": <b64u>, "ct": <b64u> }`,
+the V part, and its N counts the V part's sealed length too; Intake holds it and passes it to V in its batches, like the
+halves.
 
 **Intake's checks.** Intake opens the blob, reads its manifest, and refuses it unless the stage is accepting
 ballots, the plaintext is exactly the stage's `blobSize` with zero padding, the JSON is canonical with exactly
@@ -876,7 +878,10 @@ A stage under the bound record declares `schemes` `{ "record": "bound-record-v1"
   supersedes it when that exists;
 - has none of the row schemes' fields (`groupRoots`, `encryption`, `admissionKeys`): who may vote is R's, through labels;
 - opens and closes on the hour, and runs at least 24 hours, since the account rules count hours and the cutoff falls in the
-  last 24 (section 16).
+  last 24 (section 16);
+- with `schemes.release = "release-v1"` (section 18), also names V's keys:
+  `"release": { "hpke": <b64u>, "attestation"?: <token>, "ohttp": <b64u, its key configuration> }`, an X-Wing key of its
+  own. A stage without that scheme has no `release`.
 
 `checkBoundManifest` checks what the schema can't: the schemes, the plan, the keys, the hours.
 
@@ -1172,6 +1177,59 @@ shield, an instruction sent while the shield runs is covered, as a ballot is.
 - **Topics are the publisher's call.** A wrong tag turns delegations on or off. Tags are public before `L` and can be
   contested.
 
+## 18. The release of voters' records (`release-v1`)
+
+A stage that declares `schemes.release = "release-v1"` keeps each voter's record (14.6) out of reach until **V**, the release
+role, hands back its key. V releases a record's key only after the record's release day, on V's own clock, to a request
+that proves the record's secret. Every ballot of such a stage carries a part sealed to V, whether or not the voter's
+Privacy shield covered it. A covered vote differs only in a later release day, so nothing on the wire, at Intake, or in
+the phone's store says which votes were covered. The shield itself (its hidden end, its renewal, what the phone shows
+meanwhile) belongs to the phone and the vote design, not to this format.
+
+**On the phone, at cast.** For each ballot the phone makes a fresh 32-byte record key `key` and a fresh 32-byte secret,
+and keeps the record (14.6) only as
+```
+sealedRecord = nonce (12) || AES-256-GCM(key, nonce, JCS(record), aad = "devote-record/release-record/v1" || 0x00 || JCS(manifest))
+```
+with the secret. It keeps neither `key` nor the record in the clear.
+
+**The V part.** Its plaintext is the canonical JSON
+```json
+{ "id": <b64u>, "key": <b64u, 32 bytes>, "manifest": <leaf index>, "releaseOn": "YYYY-MM-DD", "v": 1 }
+```
+where `id = base64url(SHA-256("devote-record/release-id/v1" || 0x00 || secret))` and `releaseOn` is the UTC day the
+phone asks for: the day after close for an uncovered vote, the later of that and the shield's end for a covered one. It
+is padded as in 15.9 to 512 bytes and sealed with `hpke-xwing-v1` to `roles.release.hpke` with
+`info = "devote-record/release-seal/v1" || 0x00 || JCS(manifest)` and empty `aad`; on the wire it is `enc` (1,120 bytes)
+and `ct` (528 bytes), as the blob's `r` (15.10).
+
+**V on arrival.** V receives V parts from Intake in its batches, each with the time Intake received its blob. It drops a
+part that doesn't open, isn't exactly 512 bytes with zero padding, isn't canonical JSON of exactly this shape, or names
+another stage. It then keeps `id → (key, day)`, sealed under its own key, where
+```
+day = max(normal, min(releaseOn, cap))
+normal = the first 00:00 UTC at or after the stage's closesAt
+cap    = the first 00:00 UTC at or after arrival + 90 days
+```
+So no record waits more than 90 days after its ballot reached Intake, whatever the phone claimed, and none is released
+before the stage's normal release. A second part with an `id` V already holds is dropped: the first one stands.
+
+**A release request.** After close, through an OHTTP relay (RFC 9458, X-Wing suite) to V's key configuration
+`roles.release.ohttp`, the phone sends `POST /v1/release` with the body `{ "secret": <b64u, 32 bytes>, "v": 1 }`. V computes
+the id and answers, after the same delay every time,
+```json
+{ "key": <b64u> | null, "v": 1 }
+```
+padded with spaces to 256 bytes: the key once V's clock has reached the day's 00:00 UTC, otherwise `null`, whether the
+id is unknown or its day hasn't come. The answer never says which, or when the day is. The phone opens `sealedRecord`
+with the key and reads it as in 14.7.
+
+**V's clock** is its own, never the requester's. A deployment that runs V in an attested instance SHOULD take it from
+drand rounds it verifies (section 16's network), so the host can delay a release but never bring it forward.
+
+**What V learns:** each record's release day and arrival time, never the voter, the label, the ballot or the choice. Days
+shared by many records group them only coarsely; that is why the days are whole UTC days.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -1188,6 +1246,9 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 11 (2026-12-21):** the release of voters' records, `release-v1` (section 18): the V part in Intake's blob (15.10),
+  `roles.release` in the manifest (15.11), V's clamp of the release day, the release request and its one-size answer, and
+  the record kept under its own key on the phone.
 - **Draft 10 (2026-12-21):** standing delegation (section 17): schemes `standing-v1`, `stance-v1`, `bound-record-v2`
   and `prio3-bound-v2`; manifests gain `topics`, `stanceLockAt` and `planKey`; the `collective` and `stance` entries and the
   stance lock; instructions sent as parts (version 2 A halves with `kind`); the selection order at close; delegation
