@@ -1051,6 +1051,11 @@ ballot `seq`, and an instruction and a ballot never outrank each other by sequen
 same `(epoch, dseq)` and the same rule; a part whose rule differs from that of a part A already holds under the same
 `(epoch, dseq)` is malformed.
 
+**Copies.** The device MAY send a part again under the same `(epoch, dseq)`, rule, plan and index, carried by another stage
+(a fresh ballot, so another digest). A keeps every copy. A part can count only with a carrier whose verify key is known when
+the stage it counts in closes (17.4), so a device whose carrier closes after a newly opened stage of the same plan sends that
+set again on the new stage.
+
 **Complete or nothing.** An instruction **arrives** when A holds, under one `(epoch, dseq)`, every part `0 … n−1` of one set,
 each signed and well formed: its arrival time is the arrival of the last of those parts. Until then the label's previous
 instruction stands. Sets for other plans may complete later; they add plans the instruction can apply to, and don't move its
@@ -1068,7 +1073,8 @@ For each label and stage `s`, A selects at most one ballot, in this order:
      the stage topic ranked highest in `topicOrder` (a collective with `all` holds every topic), then `I.follow` order to
      break ties.
    - **Choice:** the first eligible collective's stance `c`. A selects part `index(c in s's choices)` of `I`'s set whose
-     plan is `s`'s `planKey`.
+     plan is `s`'s `planKey`: of its copies, the first to arrive whose carrier's `closesAt` is at or before `s`'s
+     `closesAt` (its verify key is then known when `s` is counted). With no such copy, nothing is selected.
    - Nothing is selected if no collective is eligible, if `I` has no complete set for `s`'s plan, if `I.follow` is empty,
      or if `I.until` is before `s`'s `L`.
 4. Else **nothing.**
