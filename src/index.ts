@@ -55,4 +55,4 @@ export {
   buildCutoff, checkCutoff, cutoffAtMs, type CutoffBody,
 } from './cutoff.ts'
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
-export { BOUND_SCHEMES, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type StageRoles } from './manifest_bound.ts'
+export { BOUND_SCHEMES, DELEG_SCHEMES, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type StageRoles } from './manifest_bound.ts'
