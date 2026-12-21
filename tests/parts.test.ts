@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { commitment, type Commitments } from '../src/commitment.ts'
 import { planKey, type Rule } from '../src/deleg.ts'
 import { arriveA, arriveB, makeHalves, padHalf } from '../src/halves.ts'
-import { arriveA2, makePartHalves, parseHalfA2, toHalfA2, type HalfPart } from '../src/parts.ts'
+import { arriveA2, makePartSet, parseHalfA2, toHalfA2, type HalfPart } from '../src/parts.ts'
 import { canonicalize, utf8 } from '../src/canonical.ts'
 import { castShares, type TablePlan } from '../src/tally.ts'
 
@@ -37,19 +37,25 @@ async function sharesOf(choice: string) {
   return { commitments, tables: cast.tables }
 }
 
-async function part(key: Awaited<ReturnType<typeof votingKey>>, j: number, extra: Partial<{ dseq: number; rule: Rule; plan: string; parts: number }> = {}) {
-  const { commitments, tables } = await sharesOf(plan.choices[j]!)
-  return makePartHalves({
+let signs = 0
+async function partSet(key: Awaited<ReturnType<typeof votingKey>>, extra: Partial<{ dseq: number; rule: Rule; plan: string; parts: number }> = {}) {
+  const parts = await Promise.all(Array.from({ length: extra.parts ?? 3 }, (_, j) => sharesOf(plan.choices[j % 3]!)))
+  return makePartSet({
     manifest: M, label: 'label-1', dchainKey: new Uint8Array(32).fill(5), epoch: 2, dseq: extra.dseq ?? 1, spki: key.spki,
-    plan: extra.plan ?? await planKey(plan), part: j, parts: extra.parts ?? 3, rule: extra.rule ?? rule, commitments, tables, sign: key.sign,
+    plan: extra.plan ?? await planKey(plan), rule: extra.rule ?? rule, parts, sign: (m) => { signs++; return key.sign(m) },
   })
 }
+const part = async (key: Awaited<ReturnType<typeof votingKey>>, j: number, extra: Parameters<typeof partSet>[1] = {}) => (await partSet(key, extra))[j]!
 
-test('each part of a set arrives as a part, with its digest; B\'s half is an ordinary one', async () => {
+test('each part of a set arrives as a part, with its digest; B\'s half is an ordinary one; the set is signed once', async () => {
   const key = await votingKey()
   const pk = await planKey(plan)
+  signs = 0
+  const set = await partSet(key)
+  assert.equal(signs, 1, 'one unlock for the whole set')
   for (let j = 0; j < 3; j++) {
-    const { a, b, digest } = await part(key, j)
+    const { a, b, digest } = set[j]!
+    assert.deepEqual(a.set, set.map((x) => x.digest))
     const r = await arriveA2(plan, pk, M, padHalf(plan, a))
     assert.equal(r.kind, 'part')
     if (r.kind !== 'part') return
@@ -68,15 +74,18 @@ test('the part signature binds the rule, the plan, the index, the set size and t
   const pk = await planKey(plan)
   const { a } = await part(key, 1)
   const tampered: Partial<HalfPart>[] = [
-    { rule: { follow: [{ collective: 'Gr33ns_uid', topics: 'all' }], policy: 'collective' } }, { part: 2 }, { dseq: 2 }, { epoch: 3 }, { label: 'label-2' },
+    { rule: { follow: [{ collective: 'Gr33ns_uid', topics: 'all' }], policy: 'collective' } }, { dseq: 2 }, { epoch: 3 }, { label: 'label-2' },
+    { set: [a.set[0]!, a.set[1]!, 'cd'.repeat(32)] },
   ]
   for (const change of tampered) {
     assert.deepEqual(await arriveA2(plan, pk, M, padHalf(plan, { ...a, ...change })), { kind: 'drop', reason: 'bad signature' }, JSON.stringify(change))
   }
+  assert.deepEqual(await arriveA2(plan, pk, M, padHalf(plan, { ...a, part: 2 })), { kind: 'drop', reason: 'the set does not name this part' })
   // a ballot signed by the same key, dressed as a part: the domains differ
   const { commitments, tables } = await sharesOf('no')
   const ballot = await makeHalves({ manifest: M, label: 'label-1', chainKey: new Uint8Array(32).fill(9), epoch: 2, seq: 1, spki: key.spki, commitments, tables, sign: key.sign })
-  const dressed = { ...a, commitments: ballot.a.commitments, tables: ballot.a.tables, sig: ballot.a.sig }
+  const set = [...a.set]; set[a.part] = ballot.digest
+  const dressed = { ...a, commitments: ballot.a.commitments, tables: ballot.a.tables, set, sig: ballot.a.sig }
   assert.deepEqual(await arriveA2(plan, pk, M, padHalf(plan, dressed)), { kind: 'drop', reason: 'bad signature' })
 })
 

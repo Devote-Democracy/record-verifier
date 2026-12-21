@@ -17,7 +17,7 @@ import { checkHalf, type TablePlan, type TableShares } from './tally.ts'
 export type HalfA2 = Omit<HalfA, 'v'> & { v: 2; kind: 'ballot' }
 export type HalfPart = {
   v: 2; role: 'a'; kind: 'deleg-part'; manifest: number; label: string; dchainKey: string; epoch: number; dseq: number
-  spki: string; plan: string; part: number; parts: number; rule: Rule
+  spki: string; plan: string; part: number; parts: number; rule: Rule; set: string[]
   commitments: Commitments; tables: Record<string, TableHalfWire>; sig: string
 }
 
@@ -65,10 +65,11 @@ export function parseHalfA2(bytes: Uint8Array): HalfA2 | HalfPart | null {
     return ok ? (h as HalfA2) : null
   }
   if (h['kind'] === 'deleg-part') {
-    const ok = keysAre(h, ['v', 'role', 'kind', 'manifest', 'label', 'dchainKey', 'epoch', 'dseq', 'spki', 'plan', 'part', 'parts', 'rule', 'commitments', 'tables', 'sig'])
+    const ok = keysAre(h, ['v', 'role', 'kind', 'manifest', 'label', 'dchainKey', 'epoch', 'dseq', 'spki', 'plan', 'part', 'parts', 'rule', 'set', 'commitments', 'tables', 'sig'])
       && isB64u(h['dchainKey'], 32) && isUint(h['dseq']) && (h['dseq'] as number) >= 1
       && typeof h['plan'] === 'string' && HEX64.test(h['plan']) && isUint(h['part']) && isUint(h['parts'])
       && (h['part'] as number) < (h['parts'] as number) && isRule(h['rule'])
+      && Array.isArray(h['set']) && h['set'].length === h['parts'] && h['set'].every((d) => typeof d === 'string' && HEX64.test(d))
     return ok ? (h as HalfPart) : null
   }
   return null
@@ -102,9 +103,9 @@ export async function arriveA2(plan: TablePlan, planKey: string, manifest: numbe
   }
   if (h.plan !== planKey) return { kind: 'drop', reason: 'a part for another plan' }
   if (h.parts !== plan.choices.length) return { kind: 'drop', reason: 'a set of parts that does not match the plan\'s choices' }
+  if (h.set[h.part] !== digest) return { kind: 'drop', reason: 'the set does not name this part' }
   const signed = partSigPayload({
-    ballot: digest, dseq: h.dseq, epoch: h.epoch, label: h.label, manifest: h.manifest, part: h.part, parts: h.parts, plan: h.plan,
-    rule: await ruleDigest(h.rule),
+    dseq: h.dseq, epoch: h.epoch, label: h.label, manifest: h.manifest, parts: h.parts, plan: h.plan, rule: await ruleDigest(h.rule), set: h.set,
   })
   if (!(await verifyP256Sig(spki, sig, signed))) return { kind: 'drop', reason: 'bad signature' }
   return { kind: 'part', digest, sharesOk: await checkHalf(plan, 'a', h.commitments['shares'], halfTables(h)), device: await deviceIdOf(spki), part: h }
@@ -127,26 +128,27 @@ const wire = (tables: Record<string, TableShares>, side: 'a' | 'b') => Object.fr
 export const toHalfA2 = (h: HalfA): HalfA2 => ({ ...h, v: 2, kind: 'ballot' })
 
 /**
- * The phone's side (reference): both halves of part `part` of an instruction, from its commitments (with `shares`, its choice
- * being choice `part` of the plan) and its tables' shares. `sign` signs with the voting key and returns raw r || s.
+ * The phone's side (reference): both halves of every part of one set, signed once (17.3). `parts[j]` is part `j`: its
+ * commitments (with `shares`, its choice being choice `j` of the plan) and its tables' shares. `sign` signs with the voting
+ * key and returns raw r || s; it is called once for the whole set.
  */
-export async function makePartHalves(input: {
+export async function makePartSet(input: {
   manifest: number; label: string; dchainKey: Uint8Array; epoch: number; dseq: number; spki: Uint8Array
-  plan: string; part: number; parts: number; rule: Rule
-  commitments: Commitments; tables: Record<string, TableShares>; sign: (message: Uint8Array) => Promise<Uint8Array>
-}): Promise<{ a: HalfPart; b: HalfB; digest: string }> {
-  const digest = await ballotDigest(input.commitments)
-  const sig = await input.sign(partSigPayload({
-    ballot: digest, dseq: input.dseq, epoch: input.epoch, label: input.label, manifest: input.manifest, part: input.part,
-    parts: input.parts, plan: input.plan, rule: await ruleDigest(input.rule),
-  }))
-  return {
-    digest,
+  plan: string; rule: Rule; parts: { commitments: Commitments; tables: Record<string, TableShares> }[]
+  sign: (message: Uint8Array) => Promise<Uint8Array>
+}): Promise<{ a: HalfPart; b: HalfB; digest: string }[]> {
+  const set = await Promise.all(input.parts.map((p) => ballotDigest(p.commitments)))
+  const sig = toBase64Url(await input.sign(partSigPayload({
+    dseq: input.dseq, epoch: input.epoch, label: input.label, manifest: input.manifest, parts: set.length, plan: input.plan,
+    rule: await ruleDigest(input.rule), set,
+  })))
+  return input.parts.map((p, j) => ({
+    digest: set[j]!,
     a: {
       v: 2, role: 'a', kind: 'deleg-part', manifest: input.manifest, label: input.label, dchainKey: toBase64Url(input.dchainKey),
-      epoch: input.epoch, dseq: input.dseq, spki: toBase64Url(input.spki), plan: input.plan, part: input.part, parts: input.parts,
-      rule: input.rule, commitments: input.commitments, tables: wire(input.tables, 'a'), sig: toBase64Url(sig),
+      epoch: input.epoch, dseq: input.dseq, spki: toBase64Url(input.spki), plan: input.plan, part: j, parts: set.length,
+      rule: input.rule, set, commitments: p.commitments, tables: wire(p.tables, 'a'), sig,
     },
-    b: { v: 1, role: 'b', manifest: input.manifest, commitments: input.commitments, tables: wire(input.tables, 'b') },
-  }
+    b: { v: 1, role: 'b', manifest: input.manifest, commitments: p.commitments, tables: wire(p.tables, 'b') },
+  }))
 }

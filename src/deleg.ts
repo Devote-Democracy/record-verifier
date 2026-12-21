@@ -194,9 +194,12 @@ export function checkRule(r: Rule): string[] {
 }
 /** ruleDigest = SHA-256("devote-record/rule/v1" || 0x00 || JCS(rule)), hex. */
 export const ruleDigest = async (r: Rule) => toHex(await sha256(concat(domain('rule'), utf8(canonicalize(r)))))
-/** What the voting key signs for a part: "devote-record/part-sig/v1" || 0x00 || JCS({ ballot, dseq, epoch, label, manifest, part, parts, plan, rule }). */
-export const partSigPayload = (m: { ballot: string; dseq: number; epoch: number; label: string; manifest: number; part: number; parts: number; plan: string; rule: string }) =>
-  concat(domain('part-sig'), utf8(canonicalize({ ballot: m.ballot, dseq: m.dseq, epoch: m.epoch, label: m.label, manifest: m.manifest, part: m.part, parts: m.parts, plan: m.plan, rule: m.rule })))
+/**
+ * What the voting key signs, once, for a whole set of parts: "devote-record/part-sig/v1" || 0x00 || JCS({ dseq, epoch, label,
+ * manifest, parts, plan, rule, set }), `set` the parts' ballot digests in part order.
+ */
+export const partSigPayload = (m: { dseq: number; epoch: number; label: string; manifest: number; parts: number; plan: string; rule: string; set: string[] }) =>
+  concat(domain('part-sig'), utf8(canonicalize({ dseq: m.dseq, epoch: m.epoch, label: m.label, manifest: m.manifest, parts: m.parts, plan: m.plan, rule: m.rule, set: m.set })))
 
 // ---- 17.4 selection, step 3 ----
 

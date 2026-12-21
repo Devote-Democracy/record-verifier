@@ -1034,12 +1034,14 @@ and forbidden otherwise. `ruleDigest = SHA-256("devote-record/rule/v1" || 0x00 |
 ```json
 { "v": 2, "role": "a", "kind": "deleg-part", "manifest": <carrier leaf index>, "label": <label id>,
   "dchainKey": <base64url, 32 bytes>, "epoch": <key epoch>, "dseq": <instruction sequence>, "spki": <base64url>,
-  "plan": <planKey>, "part": <j>, "parts": <n>, "rule": { ... },
+  "plan": <planKey>, "part": <j>, "parts": <n>, "rule": { ... }, "set": [<hex ballot digest of part 0>, …, <of part n−1>],
   "commitments": { ... }, "tables": { ... }, "sig": <base64url, 64 bytes> }
 ```
-- `sig` is by the voting key over `"devote-record/part-sig/v1" || 0x00 || JCS({ "ballot", "dseq", "epoch", "label",
-  "manifest", "part", "parts", "plan", "rule" })`, with `ballot` the part's ballot digest (14.2) and `rule` the `ruleDigest`,
-  both in hex. The signature's domain differs from a ballot's, so a part can't pass as a ballot or the reverse.
+- `set` lists the ballot digests (14.2) of the set's `n` parts, in part order; entry `j` is this part's own digest.
+- `sig` is by the voting key over `"devote-record/part-sig/v1" || 0x00 || JCS({ "dseq", "epoch", "label", "manifest",
+  "parts", "plan", "rule", "set" })`, with `rule` the `ruleDigest` in hex. Every part of a set carries the same signature,
+  so the voter unlocks the voting key once per set, not once per part (the key signs once per unlock). The signature's
+  domain differs from a ballot's, so a part can't pass as a ballot or the reverse.
 - Under `standing-v1` an ordinary ballot's A half is version 2 too: 15.9's members plus `"kind": "ballot"`, signed as 15.9
   says. A version 1 A half arriving for such a stage is malformed.
 - `dchainKey` is the label's delegation chain key for the carrier stage (17.6). It travels only in A's half.

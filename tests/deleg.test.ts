@@ -102,7 +102,7 @@ test('rules: shape, digest, and the part signature differs from a ballot signatu
   assert.ok(checkRule({ ...r, policy: 'topic' }).length > 0, 'topic policy needs topicOrder')
   assert.ok(checkRule({ follow: [r.follow[0]!, r.follow[0]!], policy: 'collective' }).length > 0, 'no collective twice')
   assert.notEqual(await ruleDigest(r), await ruleDigest({ ...r, follow: [] }))
-  const payload = new TextDecoder().decode(partSigPayload({ ballot: 'ab', dseq: 1, epoch: 0, label: 'L', manifest: M, part: 0, parts: 3, plan: 'pk', rule: 'rd' }))
+  const payload = new TextDecoder().decode(partSigPayload({ dseq: 1, epoch: 0, label: 'L', manifest: M, parts: 3, plan: 'pk', rule: 'rd', set: ['ab', 'cd', 'ef'] }))
   assert.ok(payload.startsWith('devote-record/part-sig/v1\u0000'))
 })
 
@@ -207,7 +207,7 @@ async function delegVectors() {
   const padding = [0x40, 0x41, 0x42].map((b) => ({ slot: 'aa'.repeat(31) + b.toString(16), head: 'bb'.repeat(32), sealed: toBase64Url(new Uint8Array(80).fill(b)) }))
   const { delegations, shards } = await buildDelegTree(M, [leaf, ...padding], 1)
   const { ballotDigest } = await import('../src/bound.ts')
-  const sigInput = { ballot: await ballotDigest(p2[1]!.commitments), dseq: 2, epoch: 0, label: 'label-1', manifest: M, part: 1, parts: 3, plan: pk, rule: await ruleDigest(rule2) }
+  const sigInput = { dseq: 2, epoch: 0, label: 'label-1', manifest: M, parts: 3, plan: pk, rule: await ruleDigest(rule2), set: await Promise.all(p2.map((x) => ballotDigest(x.commitments))) }
   return {
     note: 'bound-record-v2 delegation vectors (SPEC.md 17.3, 17.6, 17.7). Regenerate with UPDATE_VECTORS=1 npm test.',
     plan, planKey: pk,
