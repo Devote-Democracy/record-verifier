@@ -59,6 +59,9 @@ test('an honest voter: the record is the last ballot received, before the cutoff
   assert.equal(r.ballots, 1)
   assert.equal(r.choice, 'aye')
   assert.deepEqual(r.fields, { choice: { value: 'aye' }, area: { constituency: 'E14000530', nation: 'E92000001' } })
+  // at a stage that takes delegation instructions the same record reads bound-record-v2 (17.7), and nothing else
+  assert.equal((await s.check(alice, { ...record(0, { seq: 1, sent: aye }), scheme: 'bound-record-v2' })).verdict, 'received')
+  assert.equal((await s.check(alice, { ...record(0, { seq: 1, sent: aye }), scheme: 'bound-record-v3' })).verdict, 'fail')
 })
 
 test('a voter who changed their mind: the last ballot passes and the count shows both', async () => {

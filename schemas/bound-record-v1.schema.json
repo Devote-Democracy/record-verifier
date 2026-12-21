@@ -16,7 +16,7 @@
       "additionalProperties": false,
       "properties": {
         "v": { "const": 1 },
-        "scheme": { "const": "bound-record-v1" },
+        "scheme": { "enum": ["bound-record-v1", "bound-record-v2"], "description": "bound-record-v2 at a stage that takes delegation instructions (17.7): the same stage record, covering direct ballots only." },
         "manifest": { "type": "integer", "minimum": 0 },
         "epoch": { "$ref": "#/$defs/u32" },
         "ballot": {

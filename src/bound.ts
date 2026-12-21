@@ -35,7 +35,7 @@ export type ChainLeaf = { slot: string; head: string; sealed: string }
 export type ChainShard = { v: 1; manifest: number; shard: number; shardBits: number; leaves: ChainLeaf[]; path: string[] }
 export type BoundRecord = {
   v: 1
-  scheme: typeof BOUND_RECORD_SCHEME
+  scheme: typeof BOUND_RECORD_SCHEME | 'bound-record-v2'
   manifest: number
   epoch: number
   ballot: null | { seq: number; shareSeed?: string; fields: Record<string, Record<string, { value: FieldValue; salt: string }>> }
