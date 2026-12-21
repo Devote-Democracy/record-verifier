@@ -38,8 +38,9 @@ test('the stance lock is 72 hours before close, or the open if later, on the hou
 })
 
 test('a delegation manifest: sorted topics, its lock, its plan key; a bill keeps its topics', async () => {
-  const body = { opensAt: '2027-01-01T00:00:00Z', closesAt: '2027-01-10T12:00:00Z', topics: ['economy', 'health'], stanceLockAt: '2027-01-07T12:00:00.000Z', planKey: await planKey(plan) }
+  const body = { opensAt: '2027-01-01T00:00:00Z', closesAt: '2027-01-10T12:00:00Z', topics: ['economy', 'health'], stanceLockAt: '2027-01-07T12:00:00.000Z', planKey: await planKey(plan), collectiveKeys: [{ keyId: 'admission-1', publicKey: 'A'.repeat(43) }] }
   assert.deepEqual(await checkDelegationManifest(body, plan), [])
+  assert.equal((await checkDelegationManifest({ ...body, collectiveKeys: [] }, plan)).length, 1, 'the keys that admit collectives are named')
   assert.equal((await checkDelegationManifest({ ...body, topics: ['health', 'economy'] }, plan)).length, 1)
   assert.equal((await checkDelegationManifest({ ...body, planKey: '00' }, plan)).length, 1)
   assert.notEqual(await planKey(plan), await planKey({ ...plan, choices: ['a', 'b'] }), 'the plan key names the number of choices')

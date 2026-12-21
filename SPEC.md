@@ -966,6 +966,9 @@ requires, plus:
 - `planKey`: `SHA-256("devote-record/plan/v1" || 0x00 || JCS({ "choices": n, "tableFields": ..., "tables": ... }))` in hex,
   where `n` is the number of `choices`. It names the plan a part was made for (17.3). A manifest whose `planKey` doesn't
   recompute is invalid.
+- `collectiveKeys`: the publisher's Ed25519 keys that admit collectives (17.2), 1 to 4 of `{ "keyId", "publicKey" }`
+  (raw, base64url), as section 11 publishes its admission keys. A `collective` entry counts for this stage only if one of
+  the stage's `collectiveKeys` admitted it.
 
 ### 17.2 Collectives and stances (`stance-v1`)
 
@@ -980,7 +983,7 @@ Two entry types, both under `schemes.stance = "stance-v1"`.
 - `keys` (one to eight) are the stance keys of the collective's admins, each made in a device's secure hardware. A later
   `collective` entry with the same id replaces the keys; `status: closed` ends the collective, and its stances stop counting
   for every stage whose `L` is after the closing entry.
-- `admission.sig` is an Ed25519 signature by the publisher's admission key (section 11; `keyId` names one of its keys)
+- `admission.sig` is an Ed25519 signature by the publisher's admission key (section 11; `keyId` names one of its keys, as the stage's `collectiveKeys` list them, 17.1)
   over `"devote-record/collective/v1" || 0x00 || JCS(body without admission)`. It vouches that the collective's account
   exists, not for its stances.
 

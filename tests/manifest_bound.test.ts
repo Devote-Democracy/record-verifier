@@ -62,13 +62,15 @@ test('the checks: schemes, whole hours, a day at least, three different keys, a 
 
 test('a standing-delegation stage (SPEC.md 17.1): six schemes, topics, its lock and plan key', async () => {
   const plan = tablePlanOf(manifest())!
-  const deleg = { topics: ['economy', 'health'], stanceLockAt: '2026-12-24T18:00:00.000Z', planKey: await planKey(plan) }
+  const deleg = { topics: ['economy', 'health'], stanceLockAt: '2026-12-24T18:00:00.000Z', planKey: await planKey(plan), collectiveKeys: [{ keyId: 'admission-1', publicKey: 'A'.repeat(43) }] }
   const m = manifest(deleg, DELEG_SCHEMES)
   const r = validateEnvelope(m)
   assert.ok(r.ok, JSON.stringify(r))
   assert.deepEqual(checkBoundManifest(m), [])
   assert.deepEqual(await checkDelegationManifest(m.body as never, plan), [])
-  assert.equal(validateEnvelope(manifest({}, DELEG_SCHEMES)).ok, false, 'topics, stanceLockAt and planKey are required')
+  assert.equal(validateEnvelope(manifest({}, DELEG_SCHEMES)).ok, false, 'topics, stanceLockAt, planKey and collectiveKeys are required')
+  const { collectiveKeys: _k, ...noKeys } = deleg
+  assert.equal(validateEnvelope(manifest(noKeys, DELEG_SCHEMES)).ok, false, 'collectiveKeys is required')
   assert.equal(validateEnvelope(manifest(deleg, { ...DELEG_SCHEMES, tally: 'prio3-bound-v1' })).ok, false, 'delegation needs prio3-bound-v2')
   assert.ok(checkBoundManifest(manifest(deleg, { ...BOUND_SCHEMES, delegation: 'standing-v1' })).length > 0, 'all six schemes, together')
 })

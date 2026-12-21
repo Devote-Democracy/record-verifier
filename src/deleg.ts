@@ -49,8 +49,12 @@ export function stanceLockAt(opensAt: string, closesAt: string): string {
 }
 
 /** What 17.1 asks of a delegation stage's manifest body beyond 15.11. `plan` recomputes `planKey`. */
-export async function checkDelegationManifest(body: { opensAt: string; closesAt: string; topics?: unknown; stanceLockAt?: unknown; planKey?: unknown }, plan: TablePlan): Promise<string[]> {
+export async function checkDelegationManifest(body: { opensAt: string; closesAt: string; topics?: unknown; stanceLockAt?: unknown; planKey?: unknown; collectiveKeys?: unknown }, plan: TablePlan): Promise<string[]> {
   const out: string[] = []
+  const ck = body.collectiveKeys
+  const isKey = (k: unknown) => !!k && typeof k === 'object' && typeof (k as { keyId?: unknown }).keyId === 'string'
+    && typeof (k as { publicKey?: unknown }).publicKey === 'string' && /^[A-Za-z0-9_-]{43}$/.test((k as { publicKey: string }).publicKey)
+  if (!Array.isArray(ck) || ck.length < 1 || ck.length > 4 || !ck.every(isKey)) out.push('collectiveKeys must be 1 to 4 Ed25519 keys { keyId, publicKey }')
   const t = body.topics
   if (!Array.isArray(t) || t.length > MAX_TOPICS || !t.every((x) => typeof x === 'string' && TOPIC.test(x))) out.push(`topics must be at most ${MAX_TOPICS} topic ids`)
   else if (t.some((x, i) => i > 0 && !(t[i - 1] < x))) out.push('topics must be sorted, with no topic twice')
