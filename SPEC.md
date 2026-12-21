@@ -524,6 +524,11 @@ reveals small:
 - The voting device fetches its shard **for every stage it was eligible for**, once, at a random time
   after close, whether or not the voter voted or ever checks. A fetch then says nothing about voting or
   checking.
+- In `record-v1` the relay carries the fetch to R's gateway, as `POST /v1/shard { "path": <shard path> }`
+  inside OHTTP. R reads the public file and answers with it, and learns which shard but not who asks;
+  only the selection service can tie a slot to a label. The phone fetches each stage it saw open once,
+  at close plus a random 48 hours to 14 days (VOTE_DESIGN_V19 5.14), and keeps the verdict, so a later
+  look at the check makes no request.
 
 **Open:** a separate checker app fetches the shard again, so its fetch tells whoever serves the shard
 that someone in that shard used a checker. Fetching through the relay hides who; fetching every shard
