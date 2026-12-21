@@ -58,7 +58,7 @@ export {
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
 export { BOUND_SCHEMES, DELEG_SCHEMES, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type ReleaseKeys, type StageRoles } from './manifest_bound.ts'
 export {
-  RELEASE_SCHEME, RELEASE_SEAL_SIZE, RELEASE_ANSWER_SIZE, RELEASE_MAX_DAYS, releaseSealInfo, releaseId, encodeReleaseSeal, parseReleaseSeal,
+  RELEASE_SCHEME, RELEASE_SEAL_SIZE, RELEASE_ANSWER_SIZE, RELEASE_MAX_DAYS, releaseClaim, releaseSealInfo, releaseId, encodeReleaseSeal, parseReleaseSeal,
   clampRelease, releasable, dayOf, dayMs, releaseRequest, parseReleaseRequest, releaseAnswer, parseReleaseAnswer, sealRecord, openRecord,
   type ReleaseSeal,
 } from './release.ts'

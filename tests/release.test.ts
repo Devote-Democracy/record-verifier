@@ -10,7 +10,7 @@ import { BOUND_SCHEMES, checkBoundManifest } from '../src/manifest_bound.ts'
 import type { Envelope } from '../src/envelope.ts'
 import {
   RELEASE_ANSWER_SIZE, RELEASE_SEAL_SIZE, clampRelease, dayMs, dayOf, encodeReleaseSeal, openRecord, parseReleaseAnswer, parseReleaseRequest,
-  parseReleaseSeal, releasable, releaseAnswer, releaseId, releaseRequest, releaseSealInfo, sealRecord,
+  parseReleaseSeal, releasable, releaseAnswer, releaseClaim, releaseId, releaseRequest, releaseSealInfo, sealRecord,
 } from '../src/release.ts'
 import type { TablePlan } from '../src/tally.ts'
 import { testRoles } from './support/roles.ts'
@@ -111,4 +111,14 @@ test('a stage with release-v1 names V\'s own keys', () => {
   assert.ok(problems(m(with_, { ...roles, release: { hpke: roles.a.hpke, ohttp: 'AAAA' } })).some((p) => /V has a key of its own/.test(p)))
   assert.ok(problems(m(BOUND_SCHEMES, { ...roles, release: { hpke: k, ohttp: 'AAAA' } })).some((p) => /needs schemes\.release/.test(p)))
   assert.ok(problems(m({ ...BOUND_SCHEMES, release: 'release-v2' }, roles)).some((p) => /must be release-v1/.test(p)))
+})
+
+test('the claim every ballot makes: V keeps each record the full 90 days after it reached Intake, covered or not', () => {
+  const close = Date.parse('2027-01-05T14:00:00Z')
+  assert.equal(releaseClaim(close), '2027-04-07', 'the normal release (6 Jan) plus 91 days')
+  for (const arrival of ['2026-12-17T15:00:00Z', '2027-01-01T00:00:00Z', '2027-01-05T13:59:59Z']) {
+    const a = Date.parse(arrival)
+    const cap = dayOf(Math.ceil((a + 90 * 86_400_000) / 86_400_000) * 86_400_000)
+    assert.equal(clampRelease(releaseClaim(close), close, a), cap, arrival)
+  }
 })

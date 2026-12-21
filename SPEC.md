@@ -1182,8 +1182,8 @@ shield, an instruction sent while the shield runs is covered, as a ballot is.
 A stage that declares `schemes.release = "release-v1"` keeps each voter's record (14.6) out of reach until **V**, the release
 role, hands back its key. V releases a record's key only after the record's release day, on V's own clock, to a request
 that proves the record's secret. Every ballot of such a stage carries a part sealed to V, whether or not the voter's
-Privacy shield covered it. A covered vote differs only in a later release day, so nothing on the wire, at Intake, or in
-the phone's store says which votes were covered. The shield itself (its hidden end, its renewal, what the phone shows
+Privacy shield covered it. Every vote claims the same release day (below), so V holds every record the full 90 days,
+and nothing on the wire, at Intake, at V, or in the phone's store says which votes were covered. The shield itself (its hidden end, its renewal, what the phone shows
 meanwhile) belongs to the phone and the vote design, not to this format.
 
 **On the phone, at cast.** For each ballot the phone makes a fresh 32-byte record key `key` and a fresh 32-byte secret,
@@ -1198,8 +1198,15 @@ with the secret. It keeps neither `key` nor the record in the clear.
 { "id": <b64u>, "key": <b64u, 32 bytes>, "manifest": <leaf index>, "releaseOn": "YYYY-MM-DD", "v": 1 }
 ```
 where `id = base64url(SHA-256("devote-record/release-id/v1" || 0x00 || secret))` and `releaseOn` is the UTC day the
-phone asks for: the day after close for an uncovered vote, the later of that and the shield's end for a covered one. It
-is padded as in 15.9 to 512 bytes and sealed with `hpke-xwing-v1` to `roles.release.hpke` with
+phone asks for. A phone MUST claim, for every ballot and part of a stage, covered or not,
+```
+releaseOn = normal + 91 days        (normal as below)
+```
+which is past every ballot's `cap`, so V keeps each record until its `cap`: 90 days after it reached Intake. A claim that
+depended on the shield (the day after close for an uncovered vote, the shield's end for a covered one) would let anyone who
+reads the phone's store, or asks V with its secrets, see which records were still sealed after close, and so which votes
+were covered. The phone's check of a stage (14.7) waits until every record is released, on a day that depends only on
+the stage. It is padded as in 15.9 to 512 bytes and sealed with `hpke-xwing-v1` to `roles.release.hpke` with
 `info = "devote-record/release-seal/v1" || 0x00 || JCS(manifest)` and empty `aad`; on the wire it is `enc` (1,120 bytes)
 and `ct` (528 bytes), as the blob's `r` (15.10).
 
@@ -1245,6 +1252,9 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 12 (2026-12-21):** every ballot of a `release-v1` stage claims `normal + 91 days` (section 18), covered or not, so
+  every record is sealed the full 90 days and the release schedule says nothing about the shield. No format change.
 
 - **Draft 11 (2026-12-21):** the release of voters' records, `release-v1` (section 18): the V part in Intake's blob (15.10),
   `roles.release` in the manifest (15.11), V's clamp of the release day, the release request and its one-size answer, and

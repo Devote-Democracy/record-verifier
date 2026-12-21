@@ -75,6 +75,12 @@ export function clampRelease(claim: string, closesAtMs: number, arrivalMs: numbe
   return dayOf(Math.max(normal, Math.min(Number.isFinite(c) ? c : normal, cap)))
 }
 
+/**
+ * The release day a phone claims for every ballot and part of a stage, covered or not (SPEC 18): the stage's normal release
+ * plus 91 days, past every ballot's cap, so V keeps each record the full 90 days after it reached Intake.
+ */
+export const releaseClaim = (closesAtMs: number): string => dayOf(ceilDay(closesAtMs) + (RELEASE_MAX_DAYS + 1) * DAY)
+
 /** Whether V may release a record kept for `releaseOn` at `nowMs` on its own clock. */
 export const releasable = (releaseOn: string, nowMs: number) => nowMs >= dayMs(releaseOn)
 
