@@ -29,7 +29,7 @@ export const STANCE_LOCK_LEAD_HOURS = 72
 const subtle = globalThis.crypto.subtle
 const ZERO = new Uint8Array([0x00])
 const domain = (name: string) => concat(utf8(`devote-record/${name}/v1`), ZERO)
-const ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+const ID = /^[A-Za-z0-9_-]{1,128}$/
 const TOPIC = /^[a-z0-9][a-z0-9-]{0,31}$/
 const HOUR = 3_600_000
 

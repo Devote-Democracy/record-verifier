@@ -973,7 +973,7 @@ Two entry types, both under `schemes.stance = "stance-v1"`.
 
 **`collective`** registers a collective, rotates its keys, or closes it:
 ```json
-{ "collective": <id, ^[a-z0-9][a-z0-9-]{0,63}$>, "status": "active" | "closed",
+{ "collective": <id, ^[A-Za-z0-9_-]{1,128}$: the publisher's public account id>, "status": "active" | "closed",
   "keys": [ { "keyId": <base64url(SHA-256(spki))>, "spki": <base64url, ECDSA P-256 SubjectPublicKeyInfo> } ],
   "admission": { "keyId": <admission key id>, "sig": <base64url, 64 bytes> } }
 ```
