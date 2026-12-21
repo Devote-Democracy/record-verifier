@@ -23,6 +23,10 @@ export const MIN_SHARD_LEAVES = 1024
 const subtle = globalThis.crypto.subtle
 const ZERO = new Uint8Array([0x00])
 const domain = (name: string) => concat(utf8(`devote-record/${name}/v1`), ZERO)
+/** The domain names of a chain's construction: the ballot chain's (14.1-14.3), or the delegation chain's (17.6). */
+export type ChainNames = { slot: string; start: string; chain: string; seal: string }
+export const BALLOT_CHAIN: ChainNames = { slot: 'slot', start: 'chain-start', chain: 'chain', seal: 'seal' }
+export const DELEG_CHAIN: ChainNames = { slot: 'deleg-slot', start: 'deleg-chain-start', chain: 'deleg-chain', seal: 'deleg-seal' }
 const SEALED_PLAIN = 64
 const SEALED_BYTES = SEALED_PLAIN + 16
 
@@ -51,15 +55,15 @@ export async function deriveChainKey(labelSecret: Uint8Array, manifestIndex: num
 const need32 = (k: Uint8Array) => { if (k.length !== 32) throw new RangeError('chain key must be 32 bytes') }
 
 /** Where a chain's leaf sits: SHA-256("devote-record/slot/v1" || 0x00 || chainKey). */
-export async function chainSlot(chainKey: Uint8Array): Promise<string> {
+export async function chainSlot(chainKey: Uint8Array, names: ChainNames = BALLOT_CHAIN): Promise<string> {
   need32(chainKey)
-  return toHex(await sha256(concat(domain('slot'), chainKey)))
+  return toHex(await sha256(concat(domain(names.slot), chainKey)))
 }
 
 /** head_0, before any ballot: SHA-256("devote-record/chain-start/v1" || 0x00 || chainKey). */
-export async function chainStart(chainKey: Uint8Array): Promise<Uint8Array> {
+export async function chainStart(chainKey: Uint8Array, names: ChainNames = BALLOT_CHAIN): Promise<Uint8Array> {
   need32(chainKey)
-  return sha256(concat(domain('chain-start'), chainKey))
+  return sha256(concat(domain(names.start), chainKey))
 }
 
 /** SHA-256("devote-record/ballot/v1" || 0x00 || JCS(commitments)): what a link binds of its ballot. */
@@ -72,8 +76,8 @@ export async function chainHead(prev: Uint8Array, link: ChainLink): Promise<Uint
   return sha256(concat(domain('chain'), prev, utf8(canonicalize(link))))
 }
 
-async function sealKey(chainKey: Uint8Array, usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
-  const raw = await sha256(concat(domain('seal'), chainKey))
+async function sealKey(chainKey: Uint8Array, usage: 'encrypt' | 'decrypt', names: ChainNames): Promise<CryptoKey> {
+  const raw = await sha256(concat(domain(names.seal), chainKey))
   return subtle.importKey('raw', raw as BufferSource, 'AES-GCM', false, [usage])
 }
 
@@ -85,21 +89,22 @@ function u32(view: DataView, at: number, n: number) {
   view.setUint32(at, n)
 }
 
-export async function sealView(chainKey: Uint8Array, v: ChainView): Promise<string> {
+/** Seals a leaf's view (14.3). In a delegation chain (17.6) `seq` holds the instruction's dseq. */
+export async function sealView(chainKey: Uint8Array, v: ChainView, names: ChainNames = BALLOT_CHAIN): Promise<string> {
   const plain = new Uint8Array(SEALED_PLAIN)
   plain.set(v.prev, 0)
   const dv = new DataView(plain.buffer)
   u32(dv, 32, v.n); u32(dv, 36, v.epoch); u32(dv, 40, v.seq); u32(dv, 44, v.keyEpoch)
   plain[48] = (v.late ? 1 : 0) | (v.coercionNote ? 2 : 0)
-  const ct = await subtle.encrypt({ name: 'AES-GCM', iv: NONCE }, await sealKey(chainKey, 'encrypt'), plain as BufferSource)
+  const ct = await subtle.encrypt({ name: 'AES-GCM', iv: NONCE }, await sealKey(chainKey, 'encrypt', names), plain as BufferSource)
   return toBase64Url(new Uint8Array(ct))
 }
 
 /** Opens a leaf's sealed view, or null if it wasn't sealed under this chain key. */
-export async function openView(chainKey: Uint8Array, sealed: string): Promise<ChainView | null> {
+export async function openView(chainKey: Uint8Array, sealed: string, names: ChainNames = BALLOT_CHAIN): Promise<ChainView | null> {
   let plain: Uint8Array
   try {
-    plain = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: NONCE }, await sealKey(chainKey, 'decrypt'), fromBase64Url(sealed) as BufferSource))
+    plain = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: NONCE }, await sealKey(chainKey, 'decrypt', names), fromBase64Url(sealed) as BufferSource))
   } catch {
     return null
   }

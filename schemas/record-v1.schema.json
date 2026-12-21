@@ -8,13 +8,13 @@
   "additionalProperties": false,
   "properties": {
     "v": { "const": 1 },
-    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor", "received", "cutoff"] },
+    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor", "received", "cutoff", "collective", "stance"] },
     "schemes": { "$ref": "#/$defs/schemes" },
     "body": { "type": "object" }
   },
   "allOf": [
     { "if": { "properties": { "type": { "const": "manifest" } } }, "then": { "required": ["schemes"], "properties": { "body": { "$ref": "#/$defs/manifest" } },
-      "if": { "required": ["schemes"], "properties": { "schemes": { "required": ["record"], "properties": { "record": { "const": "bound-record-v1" } } } } },
+      "if": { "required": ["schemes"], "properties": { "schemes": { "required": ["record"], "properties": { "record": { "enum": ["bound-record-v1", "bound-record-v2"] } } } } },
       "then": { "properties": { "body": { "required": ["roles", "tableFields", "tables"], "not": { "anyOf": [{ "required": ["groupRoots"] }, { "required": ["encryption"] }, { "required": ["admissionKeys"] }] } } } },
       "else": { "properties": { "body": { "required": ["groupRoots", "encryption", "admissionKeys"] } } } } },
     { "if": { "properties": { "type": { "const": "admission" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/admission" } } } },
@@ -28,7 +28,12 @@
     { "if": { "properties": { "type": { "const": "appBuild" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/appBuild" } } } },
     { "if": { "properties": { "type": { "const": "anchor" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/anchor" } } } },
     { "if": { "properties": { "type": { "const": "received" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/received" } } } },
-    { "if": { "properties": { "type": { "const": "cutoff" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/cutoff" } } } }
+    { "if": { "properties": { "type": { "const": "cutoff" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/cutoff" } } } },
+    { "if": { "properties": { "type": { "const": "manifest" }, "schemes": { "required": ["delegation"] } }, "required": ["schemes"] },
+      "then": { "properties": { "schemes": { "required": ["record", "tally", "stance"], "properties": { "record": { "const": "bound-record-v2" }, "tally": { "const": "prio3-bound-v2" }, "delegation": { "const": "standing-v1" }, "stance": { "const": "stance-v1" } } },
+                                "body": { "required": ["topics", "stanceLockAt", "planKey"] } } } },
+    { "if": { "properties": { "type": { "const": "collective" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/collective" } } } },
+    { "if": { "properties": { "type": { "const": "stance" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/stance" } } } }
   ],
   "$defs": {
     "hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
@@ -50,6 +55,8 @@
         "slice": { "type": "string" },
         "record": { "type": "string" },
         "cutoff": { "type": "string" },
+        "delegation": { "type": "string" },
+        "stance": { "type": "string" },
         "anchor": { "type": "array", "items": { "type": "string" } },
         "dataStore": { "type": "array", "items": { "type": "string" } }
       }
@@ -157,6 +164,10 @@
           }
         },
         "retentionUntil": { "$ref": "#/$defs/isoTime" },
+        "topics": { "type": "array", "maxItems": 16, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$" },
+                    "description": "standing-v1 (SPEC.md 17.1): the stage's policy topics, sorted, frozen per bill." },
+        "stanceLockAt": { "$ref": "#/$defs/isoTime", "description": "standing-v1 (SPEC.md 17.1): L = max(opensAt, closesAt - 72 h), on the hour." },
+        "planKey": { "$ref": "#/$defs/hex32", "description": "standing-v1 (SPEC.md 17.1): the plan's key, which parts name." },
         "roles": {
           "type": "object",
           "description": "bound-record-v1 (SPEC.md 15.11): the keys the phone seals a ballot's halves and blob to, as the roles' attested instances made them.",
@@ -431,7 +442,46 @@
         "manifest": { "$ref": "#/$defs/leafIndex" },
         "root": { "$ref": "#/$defs/hex32" },
         "shardBits": { "type": "integer", "minimum": 0, "maximum": 24 },
-        "leafCount": { "type": "integer", "minimum": 0 }
+        "leafCount": { "type": "integer", "minimum": 0 },
+        "delegations": {
+          "type": "object",
+          "description": "bound-record-v2 (SPEC.md 17.6): the root over every eligible label's delegation chain head. Required under bound-record-v2, absent under v1.",
+          "required": ["root", "shardBits", "leafCount"],
+          "additionalProperties": false,
+          "properties": {
+            "root": { "$ref": "#/$defs/hex32" },
+            "shardBits": { "type": "integer", "minimum": 0, "maximum": 24 },
+            "leafCount": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "collective": {
+      "type": "object",
+      "description": "stance-v1 (SPEC.md 17.2): a collective's registration, key rotation or closure, admitted by the publisher.",
+      "required": ["collective", "status", "keys", "admission"],
+      "additionalProperties": false,
+      "properties": {
+        "collective": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "status": { "enum": ["active", "closed"] },
+        "keys": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "object", "required": ["keyId", "spki"], "additionalProperties": false,
+                  "properties": { "keyId": { "$ref": "#/$defs/b64u" }, "spki": { "$ref": "#/$defs/b64u" } } } },
+        "admission": { "type": "object", "required": ["keyId", "sig"], "additionalProperties": false, "properties": { "keyId": { "$ref": "#/$defs/id" }, "sig": { "$ref": "#/$defs/b64u" } } }
+      }
+    },
+    "stance": {
+      "type": "object",
+      "description": "stance-v1 (SPEC.md 17.2): one collective's signed choice on one stage; it counts only if witnessed by the stage's stance lock.",
+      "required": ["collective", "manifest", "choice", "carry", "signedAt", "keyId", "sig"],
+      "additionalProperties": false,
+      "properties": {
+        "collective": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "manifest": { "$ref": "#/$defs/leafIndex" },
+        "choice": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "carry": { "type": "boolean" },
+        "signedAt": { "$ref": "#/$defs/isoTime" },
+        "keyId": { "$ref": "#/$defs/b64u" },
+        "sig": { "$ref": "#/$defs/b64u" }
       }
     },
     "cutoff": {

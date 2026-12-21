@@ -10,6 +10,8 @@ import { TALLY_SCHEME, checkTablePlan, tablePlanOf, type TableFieldLevel } from 
  */
 
 export const BOUND_SCHEMES = { record: 'bound-record-v1', tally: TALLY_SCHEME, cutoff: CUTOFF_SCHEME, disclosure: 'sdc-kl-v1' } as const
+/** A stage with standing delegation (SPEC.md 17.1): all six, together. checkDelegationManifest checks its own fields. */
+export const DELEG_SCHEMES = { record: 'bound-record-v2', tally: 'prio3-bound-v2', cutoff: CUTOFF_SCHEME, disclosure: 'sdc-kl-v1', delegation: 'standing-v1', stance: 'stance-v1' } as const
 
 /** X-Wing public keys are 1216 bytes. */
 export const XWING_PUBLIC_KEY_SIZE = 1216
@@ -55,7 +57,8 @@ export const GB_LADDERS: Record<'age' | 'sex' | 'ethnicity', TableFieldLevel[]> 
 export function checkBoundManifest(manifest: Envelope): string[] {
   const out: string[] = []
   const s = manifest.schemes ?? {}
-  for (const [k, v] of Object.entries(BOUND_SCHEMES)) if (s[k] !== v) out.push(`schemes.${k} must be ${v}`)
+  const want = s.delegation !== undefined || s.record === DELEG_SCHEMES.record ? DELEG_SCHEMES : BOUND_SCHEMES
+  for (const [k, v] of Object.entries(want)) if (s[k] !== v) out.push(`schemes.${k} must be ${v}`)
   const b = manifest.body
   const plan = tablePlanOf(manifest)
   if (!plan) out.push('a bound-record stage declares its tableFields and tables (15.1)')

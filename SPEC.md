@@ -1,10 +1,10 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 9**, 2026-12-16. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 10**, 2026-12-21. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
-draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists.
+draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -82,7 +82,9 @@ ciphertexts, signatures), as each schema field says.
 | `audit` | periodically | Eligibility checks: member counts, billing reconciliation, sampling |
 | `appBuild` | per app release | The hash of a released app build |
 | `anchor` | per anchor | Proof that a checkpoint was fixed in a public chain |
-| `received` | at close (`bound-record-v1` only) | One root over every voting key's chain head: every ballot received, counted or not (section 14) |
+| `received` | at close (`bound-record-v1` and `-v2`) | One root over every voting key's chain head: every ballot received, counted or not (section 14); under `-v2` also the delegation root (17.6) |
+| `collective` | when a collective registers, rotates keys or closes (`stance-v1`) | Its id, its admins' stance keys, the publisher's admission signature (17.2) |
+| `stance` | before a stage's stance lock (`stance-v1`) | One collective's signed choice on one stage (17.2) |
 
 ## 5. Schemes (version 1 registry)
 
@@ -95,6 +97,10 @@ ciphertexts, signatures), as each schema field says.
 | tally | `reveal-and-count-v1` | Section 9. Stages that use `bound-record-v1` MUST NOT use it |
 | tally | `prio3-bound-v1` | Section 15: Prio3Histogram shares counted by two aggregators, with proofs. Only with `bound-record-v1` |
 | record | `bound-record-v1` | Section 14: per-key ballot chains, one received root, and the voter's bound record |
+| record | `bound-record-v2` | Section 17: `bound-record-v1` plus delegation chains and the delegation record |
+| tally | `prio3-bound-v2` | Section 17.8: `prio3-bound-v1` plus delegation parts. Only with `bound-record-v2` |
+| delegation | `standing-v1` | Section 17: standing delegation to a collective, applied at close |
+| stance | `stance-v1` | Section 17.2: collectives' signed stances on the log |
 | disclosure | `sdc-kl-v1` | Section 10 |
 | slice | `confidential-space-dp-v1` | Live slices from an attested Google Confidential Space workload, minimum group size plus differential-privacy noise |
 | anchor | `ots-bitcoin-v1`, `ethereum-l1-v1` | Section 7 |
@@ -923,6 +929,233 @@ at or after P. A `cutoff` entry that fails either check makes the stage's tally 
 What a ballot received between T and P means, and how R's and A's rules treat that day, belong to the account
 rules (the vote design's model), not to this section.
 
+## 17. Standing delegation (`standing-v1`)
+
+A voter may tell their voting device to **follow a collective**: wherever they cast nothing themselves in a stage, the
+collective's public stance on that stage is counted for them. Four things stay true:
+- **A direct vote always overrides,** and so does a vote carried from an earlier stage of the same bill.
+- **Nobody learns who follows whom** from anything published. There is no "cast for you" entry, receipt or count.
+- **The stance is public and fixed before the voters' last chance to override it.** A collective's stance on a stage
+  counts only if the log held it at the stage's **stance lock** `L`, at least 48 hours before the earliest cutoff.
+- **The count is still Prio3's.** The phone sends one ordinary-looking ballot per choice, a **part**. At close the
+  selection service (A) selects the one part whose choice matches the stance. A can select only a part the voting key
+  signed, and B never learns which part it was.
+
+Delegation uses four scheme ids, together:
+
+| Port | Scheme id | Section |
+|---|---|---|
+| delegation | `standing-v1` | This section: instructions, their parts and the selection rule |
+| stance | `stance-v1` | 17.2: the `collective` and `stance` entries |
+| record | `bound-record-v2` | 17.6, 17.7: `bound-record-v1` plus delegation chains and the delegation record |
+| tally | `prio3-bound-v2` | 17.8: `prio3-bound-v1` plus parts in `C_sel` and the selection receipt's new statement |
+
+A stage declares all four, or none of them. Stages under `bound-record-v1` and `prio3-bound-v1` stay valid and are
+read as before; a part never counts in them.
+
+### 17.1 The manifest
+
+A stage under `standing-v1` declares `schemes` `{ "record": "bound-record-v2", "tally": "prio3-bound-v2", "cutoff":
+"hidden-cutoff-v1", "disclosure": "sdc-kl-v1", "delegation": "standing-v1", "stance": "stance-v1" }` and everything 15.11
+requires, plus:
+- `topics`: the policy topics the stage is about, as a sorted array of distinct topic ids (`^[a-z0-9][a-z0-9-]{0,31}$`), at
+  most 16. Every stage of a bill (one `billKey`) MUST repeat the `topics` of the bill's first manifest under this scheme.
+  Topics are the publisher's call, public from the manifest on; the tagging rule and the way to contest a tag are published
+  with the ledger's policy.
+- `stanceLockAt`: `L`, on the hour, `L = max(opensAt, closesAt − 72 h)`.
+- `planKey`: `SHA-256("devote-record/plan/v1" || 0x00 || JCS({ "choices": n, "tableFields": ..., "tables": ... }))` in hex,
+  where `n` is the number of `choices`. It names the plan a part was made for (17.3). A manifest whose `planKey` doesn't
+  recompute is invalid.
+
+### 17.2 Collectives and stances (`stance-v1`)
+
+Two entry types, both under `schemes.stance = "stance-v1"`.
+
+**`collective`** registers a collective, rotates its keys, or closes it:
+```json
+{ "collective": <id, ^[a-z0-9][a-z0-9-]{0,63}$>, "status": "active" | "closed",
+  "keys": [ { "keyId": <base64url(SHA-256(spki))>, "spki": <base64url, ECDSA P-256 SubjectPublicKeyInfo> } ],
+  "admission": { "keyId": <admission key id>, "sig": <base64url, 64 bytes> } }
+```
+- `keys` (one to eight) are the stance keys of the collective's admins, each made in a device's secure hardware. A later
+  `collective` entry with the same id replaces the keys; `status: closed` ends the collective, and its stances stop counting
+  for every stage whose `L` is after the closing entry.
+- `admission.sig` is the publisher's admission key (`devote-issued-v1`) over
+  `"devote-record/collective/v1" || 0x00 || JCS(body without admission)`, raw `r || s`. It vouches that the collective's
+  account exists, not for its stances.
+
+**`stance`** is one collective's choice on one stage:
+```json
+{ "collective": <id>, "manifest": <leaf index>, "choice": <one of the manifest's choices>, "carry": true | false,
+  "signedAt": <ISO 8601, UTC>, "keyId": <a stance key id>, "sig": <base64url, 64 bytes> }
+```
+- `sig` is ECDSA P-256 with SHA-256, raw `r || s`, by the named key, over
+  `"devote-record/stance/v1" || 0x00 || JCS(body without sig)`. The key MUST be listed in the latest `collective` entry for
+  the id before the stance entry, and that entry MUST be `active`.
+- The stage MUST be under `standing-v1`. `choice` MUST be one of its `choices`.
+- **The lock.** A stance entry counts only if a witnessed checkpoint whose time is at most the stage's `stanceLockAt`
+  includes it. The log MUST refuse stance entries for a stage once its `L` has passed. A stance entry that breaks this, or
+  any rule above, is invalid and never counts.
+- Reasons, statements and other material stay off the log: only the choice and its signature are recorded.
+
+**The stance in force.** For collective `c` and stage `s`:
+1. if `c` has a counting stance on `s`, the latest one in log order;
+2. else, if an earlier stage `s'` of the same bill with the same `choices` has a stance in force for `c` with `carry: true`,
+   that of the latest such `s'` (**stance carry**);
+3. else none.
+
+The stance in force is a function of the log up to `L`, so anyone can compute it.
+
+### 17.3 Instructions and parts
+
+An **instruction** is the voter's rule, sent as a set of **parts** for each plan it should apply to. Part `j` of a set is a
+full `prio3-bound-v2` ballot (15.3) whose choice is the plan's choice index `j`, with the voter's stated fields, sharded in
+the context of its **carrier** stage: any stage open when it is sent whose `planKey` is the set's plan. A set has exactly
+`n` parts, one per choice.
+
+**The rule** (17.4 says how A applies it):
+```json
+{ "follow": [ { "collective": <id>, "topics": "all" | [<topic id>, …] } ],
+  "policy": "collective" | "topic", "topicOrder"?: [<topic id>, …], "until"?: <ISO 8601 hour, UTC> }
+```
+`follow` holds at most 8 collectives, in priority order, with no id twice. An empty `follow` is a **revoke**: it is sent as
+a full set of parts like any instruction, so a revoke looks like a change. `topicOrder` is required with `policy: topic`
+and forbidden otherwise. `ruleDigest = SHA-256("devote-record/rule/v1" || 0x00 || JCS(rule))`.
+
+**A's half of a part** (version 2 of 15.9's A half):
+```json
+{ "v": 2, "role": "a", "kind": "deleg-part", "manifest": <carrier leaf index>, "label": <label id>,
+  "dchainKey": <base64url, 32 bytes>, "epoch": <key epoch>, "dseq": <instruction sequence>, "spki": <base64url>,
+  "plan": <planKey>, "part": <j>, "parts": <n>, "rule": { ... },
+  "commitments": { ... }, "tables": { ... }, "sig": <base64url, 64 bytes> }
+```
+- `sig` is by the voting key over `"devote-record/part-sig/v1" || 0x00 || JCS({ "ballot", "dseq", "epoch", "label",
+  "manifest", "part", "parts", "plan", "rule" })`, with `ballot` the part's ballot digest (14.2) and `rule` the `ruleDigest`,
+  both in hex. The signature's domain differs from a ballot's, so a part can't pass as a ballot or the reverse.
+- Under `standing-v1` an ordinary ballot's A half is version 2 too: 15.9's members plus `"kind": "ballot"`, signed as 15.9
+  says. A version 1 A half arriving for such a stage is malformed.
+- `dchainKey` is the label's delegation chain key for the carrier stage (17.6). It travels only in A's half.
+- **B's half is 15.9's, unchanged,** for parts and ballots alike: B can't tell them apart.
+- Every half is padded to the stage's `halfSize` (15.9). The rule fits in the 16,384-byte slack.
+
+**The instruction lane.** `dseq` is the label's instruction counter under each key epoch, from 1; it is separate from the
+ballot `seq`, and an instruction and a ballot never outrank each other by sequence. All the sets of one instruction carry the
+same `(epoch, dseq)` and the same rule; a part whose rule differs from that of a part A already holds under the same
+`(epoch, dseq)` is malformed.
+
+**Complete or nothing.** An instruction **arrives** when A holds, under one `(epoch, dseq)`, every part `0 … n−1` of one set,
+each signed and well formed: its arrival time is the arrival of the last of those parts. Until then the label's previous
+instruction stands. Sets for other plans may complete later; they add plans the instruction can apply to, and don't move its
+arrival. A part whose `(epoch, dseq)` isn't above the label's highest arrived instruction is linked (17.6) and never applied.
+
+### 17.4 Selection at close
+
+For each label and stage `s`, A selects at most one ballot, in this order:
+1. **A live direct ballot** cast in `s` (not void, not late), the latest by (epoch, seq), as before.
+2. Else **a carried direct ballot** (15.5), as before.
+3. Else **the delegation**, if the label's current instruction `I` applies to `s` (the account rules below), as follows.
+   - **Eligible collectives:** each `f` in `I.follow` whose `topics` is `all` or shares a topic with `s`'s `topics`, and
+     that has a stance in force on `s` (17.2).
+   - **Order:** under `policy: collective`, `I.follow` as listed. Under `policy: topic`, the collective whose `topics` hold
+     the stage topic ranked highest in `topicOrder` (a collective with `all` holds every topic), then `I.follow` order to
+     break ties.
+   - **Choice:** the first eligible collective's stance `c`. A selects part `index(c in s's choices)` of `I`'s set whose
+     plan is `s`'s `planKey`.
+   - Nothing is selected if no collective is eligible, if `I` has no complete set for `s`'s plan, if `I.follow` is empty,
+     or if `I.until` is before `s`'s `L`.
+4. Else **nothing.**
+
+**The account rules.** Whether `I` applies to `s` follows the vote design's account rules, as for a ballot: the instruction
+is the lowest-ranked ballot of the label in `s`, timed at its arrival. In particular:
+- an instruction arriving after `s`'s cutoff T is late for `s`, and applies to later stages;
+- a kill standing in `s` at T voids it for `s` only; the instruction stands for later stages;
+- an instruction sent while coercion mode is on or ending never becomes current, and the previous one keeps applying;
+- a recovery that voids the old key's ballots from some time on voids its instructions from that time on too, and the label
+  falls back to its latest earlier instruction;
+- the delegation never carries: each stage applies it afresh, against the stance in force there.
+
+A part counts with the shares it was cast with, verified with its carrier stage's `ctx_t` and verify key (15.5), exactly
+as a carry is. The `C_sel` entry of a selected part is `{ "stage": <carrier leaf index>, "ballot": <part digest> }`.
+
+### 17.5 What is published
+
+Nothing about delegation beyond the stances themselves. A `tally` under `prio3-bound-v2` has 15.7's shape: delegated
+parts are ordinary valid ballots inside `totals` and the tables. No count of delegated votes, per stage or per collective,
+is ever published, even rounded or above a minimum: an aggregate count would let a buyer who runs a collective pay its
+followers per head.
+
+### 17.6 Delegation chains
+
+A label's instructions whose parts were carried by stage `s` form its **delegation chain** for `s`, built as 14.2 with
+these differences:
+- **Key and slot.** `dchainKey` is RECOMMENDED to be
+  `HMAC-SHA256(labelSecret, "devote-record/deleg-chain-key/v1" || 0x00 || JCS(manifest leaf index))`; the slot is
+  `SHA-256("devote-record/deleg-slot/v1" || 0x00 || dchainKey)`. It obeys every rule 14.1 sets for the chain key.
+- **Links.** One link per instruction with at least one part carried by `s`, ordered by (epoch, dseq):
+  ```
+  dhead_0 = SHA-256("devote-record/deleg-chain-start/v1" || 0x00 || dchainKey)
+  dhead_n = SHA-256("devote-record/deleg-chain/v1" || 0x00 || dhead_{n-1} || JCS(dlink_n))
+  dlink_n = { "n": n, "epoch": <key epoch>, "dseq": <dseq>, "rule": <ruleDigest, hex>, "parts": <partsDigest, hex>,
+              "late": <arrived after s's T>, "coercionNote": <any of links 1..n sent in coercion mode> }
+  partsDigest = SHA-256("devote-record/deleg-parts/v1" || 0x00 || JCS([ [plan, part, ballotDigest], … ]))
+  ```
+  where the list holds every part of that instruction carried by `s`, sorted by `plan`, then `part`. A link never says
+  whether the instruction was complete, current or applied.
+- **Leaves, tree and shards** are 14.3 and 14.4's, with seal key `SHA-256("devote-record/deleg-seal/v1" || 0x00 ||
+  dchainKey)` and the view's `seq` field holding `dseq`. The tree is padded to one leaf per eligible label, as 14.3
+  requires. Shards are published at `delegs/<manifest leaf index>/<shard>.json`, in 14.4's shard shape.
+- **The `received` entry** of a `bound-record-v2` stage gains a required member
+  `"delegations": { "root": <hex>, "shardBits": <n>, "leafCount": <n> }`, with 14.4's `shardBits` limit. A `received` entry
+  of a `bound-record-v1` stage MUST NOT have it.
+
+A stage's ballot chains are unchanged: parts are never in them.
+
+### 17.7 The delegation record
+
+Under `bound-record-v2` the voting device writes, besides the stage record of 14.6 (whose `scheme` reads
+`bound-record-v2`; it covers direct ballots only and never parts), one **delegation record** per stage it was eligible
+for:
+```json
+{ "v": 1, "scheme": "bound-record-v2", "kind": "delegation", "manifest": <leaf index>, "epoch": <key epoch>,
+  "instruction": null | { "dseq": <dseq>, "rule": { ... },
+                          "parts": [ { "plan": <planKey>, "part": <j>, "shareSeed": <base64url>,
+                                       "fields": { <field>: { <level>: { "value": ..., "salt": <base64url> } } } } ] } }
+```
+`instruction` is the last instruction the device sent with parts carried by this stage, with the openings of every such
+part, or `null` if it sent none.
+
+**Reading** follows 14.7 against the delegation tree, with these changes:
+- step 5 recomputes, for each part, its commitments (its `choice` opening MUST be choice `part` of its plan, and `shares`
+  from `shareSeed` as 15.4), its ballot digest, then `partsDigest`, `ruleDigest` and `dhead_n`;
+- a record whose parts don't cover `part` `0 … n−1` for each plan it names, or name a plan more than once, reads **fail**.
+
+The verdicts are 14.7's: `received`, `late`, `coercion-note`, `none`, `stale`, `fail`. There is no verdict for "applied" and
+there never can be: a direct vote overrides the instruction silently, a kill voids it, and coercion mode makes a coerced one
+look sent. The record says the device sent this rule and these parts, and that they arrived unchanged. Under the Privacy
+shield, an instruction sent while the shield runs is covered, as a ballot is.
+
+### 17.8 The tally (`prio3-bound-v2`)
+
+`prio3-bound-v1` (section 15) with these changes:
+- `C_sel` may hold parts, each verified with its carrier stage's context and verify key (17.4).
+- The selection receipt also proves step 3 of 17.4: from the stance entries a checkpoint at or before `L` includes, the
+  `collective` entries before them, the stage's `topics`, `choices` and `planKey`, and the sealed rule of each delegating
+  label, that each selected part is the one 17.4 picks.
+- B keeps a part's half for as long as any stage could still select it.
+
+### 17.9 What this scheme doesn't hide
+
+- **A learns each delegating label's effective vote.** A sees the label's rule and the stances are public. A knows labels,
+  not people; a breach of A and R together would link a person to their delegated choice. Oblivious evaluation, so that A
+  never learns it, is left to a later scheme.
+- **B learns roughly how many delegated votes a stage counted:** selected parts carried under other stages, and the same
+  part digest recurring across stages. It learns no choice and no label.
+- **A collective can test delivery in aggregate.** One that sets an unusual stance on an obscure stage sees its followers in
+  the totals. Direct voting has the same leak; minimum group sizes blunt it on small stages, and nothing lets a follower
+  prove they followed.
+- **Topics are the publisher's call.** A wrong tag turns delegations on or off. Tags are public before `L` and can be
+  contested.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -939,6 +1172,11 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 10 (2026-12-21):** standing delegation (section 17): schemes `standing-v1`, `stance-v1`, `bound-record-v2`
+  and `prio3-bound-v2`; manifests gain `topics`, `stanceLockAt` and `planKey`; the `collective` and `stance` entries and the
+  stance lock; instructions sent as parts (version 2 A halves with `kind`); the selection order at close; delegation
+  chains, the `received` entry's `delegations` root, and the delegation record and its reader. Pending the external
+  cryptography review.
 - **Draft 9 (2026-12-16):** a bound-record stage's manifest (15.11): its four schemes, its roles' keys (`roles`), no row-era
   fields, whole-hour times; Appendix A lists every age band and the 19 ethnic groups.
 - **Draft 8 (2026-12-15):** the hidden cutoff is a whole hour, `T = P − 24 h + (beacon mod 24) h` (section 16), so it falls on

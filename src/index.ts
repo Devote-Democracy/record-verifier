@@ -17,6 +17,16 @@ export {
   type ReceivedBody, type ChainLeaf, type ChainShard, type BoundRecord, type ChainLink, type ChainView, type ReceivedBallot, type RecordVerdict, type RecordCheck,
 } from './bound.ts'
 
+export {
+  DELEGATION_SCHEME, STANCE_SCHEME, BOUND_RECORD_V2, TALLY_V2, MAX_FOLLOW, MAX_TOPICS, STANCE_LOCK_LEAD_HOURS, planKey, stanceLockAt, checkDelegationManifest,
+  sameBillTopics, collectivePayload, stancePayload, keyIdOf, verifyP256, countingStances, stanceInForce, checkRule, ruleDigest, partSigPayload,
+  selectDelegation, deriveDelegChainKey, delegSlot, delegStart, partsDigest, delegHead, buildDelegLeaf, buildDelegTree, delegShardPath,
+  checkDelegationRecord,
+  type StanceKey, type CollectiveBody, type StanceBody, type Witnessed, type DelegStage, type FollowEntry, type Rule, type SelectionStage,
+  type PartRef, type DelegLink, type ReceivedInstruction, type DelegationRecord, type DelegationCheck,
+} from './deleg.ts'
+export { BALLOT_CHAIN, DELEG_CHAIN, type ChainNames } from './bound.ts'
+
 export { readLog, httpFetcher, parseEntryBundle, buildEntryBundle, entryBundlePath, tileIndexPath, TILE_WIDTH, type Fetcher, type LogSnapshot } from './tiles.ts'
 
 export const LOG_ORIGIN = 'record.devotedemocracy.com/log/v1'

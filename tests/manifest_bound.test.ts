@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Envelope } from '../src/envelope.ts'
 import { validateEnvelope } from '../src/envelope.ts'
-import { BOUND_SCHEMES, GB_LADDERS, checkBoundManifest } from '../src/manifest_bound.ts'
+import { BOUND_SCHEMES, DELEG_SCHEMES, GB_LADDERS, checkBoundManifest } from '../src/manifest_bound.ts'
+import { checkDelegationManifest, planKey } from '../src/deleg.ts'
 import { blobSize } from '../src/intake.ts'
 import { tablePlanOf } from '../src/tally.ts'
 import { testRoles } from './support/roles.ts'
@@ -57,4 +58,26 @@ test('the checks: schemes, whole hours, a day at least, three different keys, a 
   has(manifest({ roles: { ...roles, intake: { ...roles.intake, quorum: 2 } } }), /quorum/)
   const badParents = { ...GB_LADDERS, age: [{ ...GB_LADDERS.age[0]!, parents: [9] }, GB_LADDERS.age[1]!, GB_LADDERS.age[2]!] }
   has(manifest({ tableFields: { area, ...badParents } }), /table plan/)
+})
+
+test('a standing-delegation stage (SPEC.md 17.1): six schemes, topics, its lock and plan key', async () => {
+  const plan = tablePlanOf(manifest())!
+  const deleg = { topics: ['economy', 'health'], stanceLockAt: '2026-12-24T18:00:00.000Z', planKey: await planKey(plan) }
+  const m = manifest(deleg, DELEG_SCHEMES)
+  const r = validateEnvelope(m)
+  assert.ok(r.ok, JSON.stringify(r))
+  assert.deepEqual(checkBoundManifest(m), [])
+  assert.deepEqual(await checkDelegationManifest(m.body as never, plan), [])
+  assert.equal(validateEnvelope(manifest({}, DELEG_SCHEMES)).ok, false, 'topics, stanceLockAt and planKey are required')
+  assert.equal(validateEnvelope(manifest(deleg, { ...DELEG_SCHEMES, tally: 'prio3-bound-v1' })).ok, false, 'delegation needs prio3-bound-v2')
+  assert.ok(checkBoundManifest(manifest(deleg, { ...BOUND_SCHEMES, delegation: 'standing-v1' })).length > 0, 'all six schemes, together')
+})
+
+test('collective, stance and a v2 received entry validate', () => {
+  const b64 = 'AAAA'
+  assert.ok(validateEnvelope({ v: 1, type: 'collective', schemes: { stance: 'stance-v1' }, body: { collective: 'greens', status: 'active', keys: [{ keyId: b64, spki: b64 }], admission: { keyId: 'k1', sig: b64 } } }).ok)
+  assert.ok(validateEnvelope({ v: 1, type: 'stance', schemes: { stance: 'stance-v1' }, body: { collective: 'greens', manifest: 3, choice: 'aye', carry: true, signedAt: '2026-12-21T10:00:00Z', keyId: b64, sig: b64 } }).ok)
+  assert.equal(validateEnvelope({ v: 1, type: 'stance', body: { collective: 'greens', manifest: 3, choice: 'aye', carry: true, signedAt: '2026-12-21T10:00:00Z', keyId: b64, sig: b64, reason: 'x' } }).ok, false, 'reasons stay off the log')
+  const root = '0'.repeat(64)
+  assert.ok(validateEnvelope({ v: 1, type: 'received', body: { manifest: 3, root, shardBits: 0, leafCount: 5, delegations: { root, shardBits: 0, leafCount: 5 } } }).ok)
 })
