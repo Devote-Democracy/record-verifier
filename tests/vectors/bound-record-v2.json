@@ -1,0 +1,384 @@
+{
+  "note": "bound-record-v2 delegation vectors (SPEC.md 17.3, 17.6, 17.7). Regenerate with UPDATE_VECTORS=1 npm test.",
+  "plan": {
+    "choices": [
+      "aye",
+      "no",
+      "abstain"
+    ],
+    "tableFields": {
+      "area": [
+        {
+          "level": "constituency",
+          "values": [
+            "C1",
+            "C2",
+            "C3"
+          ],
+          "parents": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "level": "nation",
+          "values": [
+            "N1"
+          ]
+        }
+      ]
+    },
+    "tables": [
+      {
+        "id": "totals",
+        "fields": []
+      },
+      {
+        "id": "area",
+        "fields": [
+          "area"
+        ]
+      }
+    ]
+  },
+  "planKey": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+  "rules": [
+    {
+      "rule": {
+        "follow": [
+          {
+            "collective": "greens",
+            "topics": "all"
+          }
+        ],
+        "policy": "collective"
+      },
+      "digest": "c5fc55cdd88df94a64f4280d632d6d8132d32f62eb991fbdccb7443e88feb1d0"
+    },
+    {
+      "rule": {
+        "follow": [
+          {
+            "collective": "reds",
+            "topics": [
+              "12",
+              "3"
+            ]
+          },
+          {
+            "collective": "greens",
+            "topics": "all"
+          }
+        ],
+        "policy": "topic",
+        "topicOrder": [
+          "3",
+          "12"
+        ],
+        "until": "2027-06-01T00:00:00Z"
+      },
+      "digest": "35a1a5a0bf20121500e36cf76da3d79fd687a8a46e1314bb6ff7ec248391dc9f"
+    }
+  ],
+  "partSig": {
+    "input": {
+      "ballot": "2cc4224f9de6b38528b21d1141b8f97265a3e5af7700b2bcc039792d477fdf4a",
+      "dseq": 2,
+      "epoch": 0,
+      "label": "label-1",
+      "manifest": 11,
+      "part": 1,
+      "parts": 3,
+      "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+      "rule": "35a1a5a0bf20121500e36cf76da3d79fd687a8a46e1314bb6ff7ec248391dc9f"
+    },
+    "payload": "6465766f74652d7265636f72642f706172742d7369672f7631007b2262616c6c6f74223a2232636334323234663964653662333835323862323164313134316238663937323635613365356166373730306232626363303339373932643437376664663461222c2264736571223a322c2265706f6368223a302c226c6162656c223a226c6162656c2d31222c226d616e6966657374223a31312c2270617274223a312c227061727473223a332c22706c616e223a2230373333653934323734326133313239376130333164353532633738623366396638653465613434306138643033623365636234623364313930373937326561222c2272756c65223a2233356131613561306266323031323135303065333663663736646133643739666436383761386134366531333134626236666637656332343833393164633966227d"
+  },
+  "labelSecret": "2222222222222222222222222222222222222222222222222222222222222222",
+  "manifest": 11,
+  "dchainKey": "9bd6b5e8798a57ff178e0eb58c1c586b69026eda5632bd7ee44e3d9cd824388d",
+  "slot": "00c439c822c5092bee3d440430918507b705b884ed6734356607233eba64834e",
+  "instructions": [
+    {
+      "dseq": 1,
+      "rule": {
+        "follow": [
+          {
+            "collective": "greens",
+            "topics": "all"
+          }
+        ],
+        "policy": "collective"
+      },
+      "parts": [
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 0,
+          "commitments": {
+            "choice": {
+              "value": "683f9ec37ad034b14dd0d980365fd346df408cebe9211fa5d1540b408dec68ef"
+            },
+            "area": {
+              "constituency": "662a97f4ff5aa9ba2937c9bc8ed08dfda4b42efbad0e23332f4dca3c7ba44588"
+            },
+            "shares": {
+              "totals": "b5f0da16bce874566f6d2f7ea215c32d007d8f10005d33c91090e82e7fb2500ac266b20df8a68a619409f1a068abeb2824b4fa3815e16e9d78043be7f650cc31",
+              "area": "b86bc57ec7ed5ba06432bbd57c66a7026eb17e7941e47e53eb42bbdede4b9ec0a7d703a4e995891fbd829542dcbd205d2d4af9d9cb223fd6433dc0e473c6c0ae"
+            }
+          }
+        },
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 1,
+          "commitments": {
+            "choice": {
+              "value": "a1e34bde628c8c5c5eb96d1b00f523261f2ad42de92fe8e01ca8b8eb7e3a94f9"
+            },
+            "area": {
+              "constituency": "21aba7fe07cf1af7e1c5cc8bf61bed552c331cbd433e535e5b79628ebde88c05"
+            },
+            "shares": {
+              "totals": "059d0fa9b3f1d90dd197f53f3ca8e060855639317822c187a6c3a42c17e038ffbbf70b0b2fc0078a951c8b01c485f8e4660566fd89a4e00eca3696aab5ea8b0a",
+              "area": "5bcb470eabb2600b4b04e1af5682f79b8ab479bf48726c211c6d6f8dbfc43696b8350e9f499a32980169c69b8ec05852360e82a273a8aa8b219bf71d696edcf5"
+            }
+          }
+        },
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 2,
+          "commitments": {
+            "choice": {
+              "value": "24b2cbe2dba789616b572dc38aaedd272fad59305e6c15e0012f59c371c9f97b"
+            },
+            "area": {
+              "constituency": "746e25909c2da4d9c33ac7b96112e43d3fdc35329415606853f1b99078c7cde9"
+            },
+            "shares": {
+              "totals": "f0b39dcd4872ca5ac87564827beeb0658aa3e1246f1e3ed710fa19772471ee9f49edabf0a9d280d18fc5c4ec486a5fff6823b2c19bc7927d86c8d252b1fe02f8",
+              "area": "49f9c0a459767f5ae757fb8a7e41eb3625eb8a0aa420865512f02bb51b138befcd1b7789093e2f195e5683b40763f185d8c0ce790ce0e2f33ef27fd6fcc19662"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "dseq": 2,
+      "rule": {
+        "follow": [
+          {
+            "collective": "reds",
+            "topics": [
+              "12",
+              "3"
+            ]
+          },
+          {
+            "collective": "greens",
+            "topics": "all"
+          }
+        ],
+        "policy": "topic",
+        "topicOrder": [
+          "3",
+          "12"
+        ],
+        "until": "2027-06-01T00:00:00Z"
+      },
+      "parts": [
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 0,
+          "commitments": {
+            "choice": {
+              "value": "e60ece811c49df522fd8cd8bc59e08a29e2ae8f0f572b891c0a87bda927aee28"
+            },
+            "area": {
+              "constituency": "a714573c038578d707b5d02c23551af493c63f0d386558a02e1e70e355ea7d17"
+            },
+            "shares": {
+              "totals": "bcb49762a7b23eb7c1cc82029981fcafc807ab49d04c3ea66878e7db283c80f6f1a2ccc7b541e1752fe5e822afde2f9ad09e72737cf8475a2cdd27f616996cfd",
+              "area": "f45b3b4cff1a75b8833fb6610e14123002b5067dc58907bcd902aa081243f4fb1eaa4c7b1efb9f84629dc795c7832988610c44c00a77a6579ac1efd78c7ae13e"
+            }
+          }
+        },
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 1,
+          "commitments": {
+            "choice": {
+              "value": "d4aa1e9800749b06f1266b8aa878b5ce91f42d4c4914de5a5c9a473db4fd3997"
+            },
+            "area": {
+              "constituency": "baaa93fd6ba2890aed2b7ca4bd2a2a5c9e45eb45a2118cdbbc05509f8a2dafb4"
+            },
+            "shares": {
+              "totals": "e3ac803c0bf607cdbca1f7060d7e656810e61e87cee0458136170257abb452194b04308ff9774e12101fd611688bb2e182473dced75dda950e49e82413bf89d6",
+              "area": "c87c64059efdf099dce4a19191e7b26bfdf6d5efccad90d74590cdad4d3f97fab82fe9b8a6e1fdf1d34149d3ed2a41aade7e4090a36297eec54cc3dd32949db4"
+            }
+          }
+        },
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 2,
+          "commitments": {
+            "choice": {
+              "value": "8c9318c05c356554bba7a4568aa66e45310d205fc77792ad873b6f73d97307a7"
+            },
+            "area": {
+              "constituency": "c9333822e007e89e2ee26ad89804af3295480864da072df228319b0b0872241d"
+            },
+            "shares": {
+              "totals": "d11db207651cd8b26389691570ed8ded31c8a55774b431d762c9978d45180c650c4b086c11b5157e36e818d920f35b93f843263e846a8710c56e4624a10f74d9",
+              "area": "3e3d3205df6415ca6576366fc09ad020af3479a98a22fe10c512800ddcf92b981d93eeaa47323f4ad13c8cc0d87a8dc74b6e3a97e168d8cfd07698a56d85b62f"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "leaf": {
+    "slot": "00c439c822c5092bee3d440430918507b705b884ed6734356607233eba64834e",
+    "head": "0f51d9fa9370795b4dbc6ff4d4b89edc04f7245c743ae1bbb02d7e12dcec6e63",
+    "sealed": "7FSq5pJA4XTMp7nOrxB6mh0GcPinw8ecptJLTKQLo1Kl7e5J8r9yFPkYBTt7txt7PzPXInGZzfVNQeoLVQ7AKVb-oXl74VdXIF1jgfI5rBY"
+  },
+  "delegations": {
+    "root": "96f5af521d6fc207e706c5c48020041fc16d6bd151efefae771caa32da2e2e0c",
+    "shardBits": 1,
+    "leafCount": 4
+  },
+  "shards": [
+    {
+      "v": 1,
+      "manifest": 11,
+      "shard": 0,
+      "shardBits": 1,
+      "leaves": [
+        {
+          "slot": "00c439c822c5092bee3d440430918507b705b884ed6734356607233eba64834e",
+          "head": "0f51d9fa9370795b4dbc6ff4d4b89edc04f7245c743ae1bbb02d7e12dcec6e63",
+          "sealed": "7FSq5pJA4XTMp7nOrxB6mh0GcPinw8ecptJLTKQLo1Kl7e5J8r9yFPkYBTt7txt7PzPXInGZzfVNQeoLVQ7AKVb-oXl74VdXIF1jgfI5rBY"
+        }
+      ],
+      "path": [
+        "2b2ed25996846d668d81975e3f1fc5236588e7bde3f0c9d6a001ede4242f3c2e"
+      ]
+    },
+    {
+      "v": 1,
+      "manifest": 11,
+      "shard": 1,
+      "shardBits": 1,
+      "leaves": [
+        {
+          "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa40",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "sealed": "QEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEA"
+        },
+        {
+          "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa41",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "sealed": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE"
+        },
+        {
+          "slot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa42",
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "sealed": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI"
+        }
+      ],
+      "path": [
+        "899e10867e3f029d65f6b670d1fa40eda3eb0ea2ed09125ed9057f36a2d4edac"
+      ]
+    }
+  ],
+  "record": {
+    "v": 1,
+    "scheme": "bound-record-v2",
+    "kind": "delegation",
+    "manifest": 11,
+    "epoch": 0,
+    "instruction": {
+      "dseq": 2,
+      "rule": {
+        "follow": [
+          {
+            "collective": "reds",
+            "topics": [
+              "12",
+              "3"
+            ]
+          },
+          {
+            "collective": "greens",
+            "topics": "all"
+          }
+        ],
+        "policy": "topic",
+        "topicOrder": [
+          "3",
+          "12"
+        ],
+        "until": "2027-06-01T00:00:00Z"
+      },
+      "parts": [
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 0,
+          "shareSeed": "W1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1tbW1s",
+          "fields": {
+            "choice": {
+              "value": {
+                "value": "aye",
+                "salt": "WVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVk"
+              }
+            },
+            "area": {
+              "constituency": {
+                "value": "C3",
+                "salt": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo"
+              }
+            }
+          }
+        },
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 1,
+          "shareSeed": "Xl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl5eXl4",
+          "fields": {
+            "choice": {
+              "value": {
+                "value": "no",
+                "salt": "XFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFw"
+              }
+            },
+            "area": {
+              "constituency": {
+                "value": "C3",
+                "salt": "XV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV1dXV0"
+              }
+            }
+          }
+        },
+        {
+          "plan": "0733e942742a31297a031d552c78b3f9f8e4ea440a8d03b3ecb4b3d1907972ea",
+          "part": 2,
+          "shareSeed": "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE",
+          "fields": {
+            "choice": {
+              "value": {
+                "value": "abstain",
+                "salt": "X19fX19fX19fX19fX19fX19fX19fX19fX19fX19fX18"
+              }
+            },
+            "area": {
+              "constituency": {
+                "value": "C3",
+                "salt": "YGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

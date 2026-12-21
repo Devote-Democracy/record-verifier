@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { toBase64Url } from '../src/bytes.ts'
+import { fromHex, toBase64Url, toHex } from '../src/bytes.ts'
 import { commitment, type Commitments } from '../src/commitment.ts'
 import { dummyLeaf, type ChainShard } from '../src/bound.ts'
 import {
@@ -123,7 +124,7 @@ test('selection, step 3: eligible by topic and stance, ordered by policy, part b
 })
 
 /** The parts of one instruction for the plan, with their openings, as the phone makes them. */
-async function makeParts(pk: string, area = 'C2') {
+async function makeParts(pk: string, area = 'C2', rand: (n: number) => Uint8Array = (n) => crypto.getRandomValues(new Uint8Array(n))) {
   const out: { plan: string; part: number; commitments: Commitments; open: DelegationRecord['instruction'] extends infer I ? I extends { parts: (infer P)[] } ? P : never : never }[] = []
   for (const [j, choice] of plan.choices.entries()) {
     const values = { choice: { value: choice }, area: { constituency: area } }
@@ -132,12 +133,12 @@ async function makeParts(pk: string, area = 'C2') {
     for (const [f, levels] of Object.entries(values)) {
       commitments[f] = {}; fields[f] = {}
       for (const [l, v] of Object.entries(levels)) {
-        const s = crypto.getRandomValues(new Uint8Array(32))
+        const s = rand(32)
         commitments[f]![l] = await commitment(f, l, v, s)
         fields[f]![l] = { value: v, salt: toBase64Url(s) }
       }
     }
-    const shareSeed = toBase64Url(crypto.getRandomValues(new Uint8Array(32)))
+    const shareSeed = toBase64Url(rand(32))
     const vals = Object.fromEntries(Object.entries(fields).map(([f, ls]) => [f, Object.fromEntries(Object.entries(ls).map(([l, o]) => [l, o.value]))]))
     commitments.shares = await recordShares(plan, M, shareSeed, vals)
     out.push({ plan: pk, part: j, commitments, open: { plan: pk, part: j, shareSeed, fields } })
@@ -187,4 +188,47 @@ test('a delegation record reads received for the last instruction, never applied
   const none = await checkDelegationRecord({ record: { v: 1, scheme: 'bound-record-v2', kind: 'delegation', manifest: M, epoch: 0, instruction: null }, dchainKey: await deriveDelegChainKey(secret, M + 1), manifest: M, delegations: t2.delegations, shard: t2.shards[0], plans: { [pk]: plan } })
   assert.equal(none.verdict, 'none')
   assert.equal(delegShardPath(M, 1, 1), `delegs/${M}/1.json`)
+})
+
+// Fixed vectors, for other implementations (the phone, the record site): bound-record-v2's delegation record (17.7) and the
+// plan key, rule digest, part signature payload and delegation chain key it rests on.
+async function delegVectors() {
+  let n = 0
+  const rand = (len: number) => new Uint8Array(len).fill(0x50 + (n++ % 0x40))
+  const pk = await planKey(plan)
+  const labelSecret = new Uint8Array(32).fill(0x22)
+  const dk = await deriveDelegChainKey(labelSecret, M)
+  const rule1: Rule = { follow: [{ collective: 'greens', topics: 'all' }], policy: 'collective' }
+  const rule2: Rule = { follow: [{ collective: 'reds', topics: ['12', '3'] }, { collective: 'greens', topics: 'all' }], policy: 'topic', topicOrder: ['3', '12'], until: '2027-06-01T00:00:00Z' }
+  const p1 = await makeParts(pk, 'C1', rand), p2 = await makeParts(pk, 'C3', rand)
+  const ins = (dseq: number, rule: Rule, ps: typeof p1): ReceivedInstruction =>
+    ({ epoch: 0, dseq, rule, parts: ps.map(({ plan: p, part, commitments }) => ({ plan: p, part, commitments })), late: false, coercion: false })
+  const leaf = await buildDelegLeaf(dk, [ins(1, rule1, p1), ins(2, rule2, p2)], 0)
+  const padding = [0x40, 0x41, 0x42].map((b) => ({ slot: 'aa'.repeat(31) + b.toString(16), head: 'bb'.repeat(32), sealed: toBase64Url(new Uint8Array(80).fill(b)) }))
+  const { delegations, shards } = await buildDelegTree(M, [leaf, ...padding], 1)
+  const { ballotDigest } = await import('../src/bound.ts')
+  const sigInput = { ballot: await ballotDigest(p2[1]!.commitments), dseq: 2, epoch: 0, label: 'label-1', manifest: M, part: 1, parts: 3, plan: pk, rule: await ruleDigest(rule2) }
+  return {
+    note: 'bound-record-v2 delegation vectors (SPEC.md 17.3, 17.6, 17.7). Regenerate with UPDATE_VECTORS=1 npm test.',
+    plan, planKey: pk,
+    rules: [{ rule: rule1, digest: await ruleDigest(rule1) }, { rule: rule2, digest: await ruleDigest(rule2) }],
+    partSig: { input: sigInput, payload: toHex(partSigPayload(sigInput)) },
+    labelSecret: toHex(labelSecret), manifest: M, dchainKey: toHex(dk), slot: await delegSlot(dk),
+    instructions: [{ dseq: 1, rule: rule1, parts: p1.map((x) => ({ plan: x.plan, part: x.part, commitments: x.commitments })) }, { dseq: 2, rule: rule2, parts: p2.map((x) => ({ plan: x.plan, part: x.part, commitments: x.commitments })) }],
+    leaf, delegations, shards,
+    record: { v: 1, scheme: 'bound-record-v2', kind: 'delegation', manifest: M, epoch: 0, instruction: { dseq: 2, rule: rule2, parts: p2.map((x) => x.open) } } as DelegationRecord,
+  }
+}
+
+test('vectors: fixed delegation inputs give the published values', async () => {
+  const url = new URL('./vectors/bound-record-v2.json', import.meta.url)
+  const v = await delegVectors()
+  if (process.env.UPDATE_VECTORS) writeFileSync(url, `${JSON.stringify(v, null, 2)}\n`)
+  assert.deepEqual(v, JSON.parse(readFileSync(url, 'utf8')))
+  const r = await checkDelegationRecord({
+    record: v.record, dchainKey: fromHex(v.dchainKey), manifest: v.manifest, delegations: v.delegations,
+    shard: v.shards[shardOf(v.slot, v.delegations.shardBits)], plans: { [v.planKey]: plan },
+  })
+  assert.equal(r.verdict, 'received')
+  assert.equal(r.instructions, 2)
 })
