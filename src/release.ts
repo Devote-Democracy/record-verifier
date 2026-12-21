@@ -21,8 +21,13 @@ export const RELEASE_SCHEME = 'release-v1'
 export const RELEASE_SEAL_SIZE = 512
 /** V's answer to a release request, padded with spaces. */
 export const RELEASE_ANSWER_SIZE = 256
-/** The longest a record waits after its ballot reached Intake: the shield's 90 days. */
-export const RELEASE_MAX_DAYS = 90
+/** Every record waits at least this long after its ballot reached Intake: the 90-day seal (section 18). */
+export const RELEASE_SEAL_DAYS = 90
+/** A covered vote is held a further 30..90 days past its seal, drawn by the phone per vote and kept hidden. */
+export const RELEASE_HOLD_MIN_DAYS = 30
+export const RELEASE_HOLD_MAX_DAYS = 90
+/** The longest a record waits after its ballot reached Intake: the seal and the longest hold. */
+export const RELEASE_MAX_DAYS = RELEASE_SEAL_DAYS + RELEASE_HOLD_MAX_DAYS
 
 /** HPKE `info` for the V part: "devote-record/release-seal/v1" || 0x00 || JCS(manifest leaf index). */
 export const releaseSealInfo = (manifest: number) => concat(domain('release-seal'), utf8(canonicalize(manifest)))
@@ -65,21 +70,33 @@ export function parseReleaseSeal(plain: Uint8Array, manifest: number): ReleaseSe
 }
 
 /**
- * The day V keeps: the phone's claim, never before the stage's normal release (the first 00:00 UTC at or after it closes)
- * and never after the first 00:00 UTC at least 90 days after the ballot reached Intake.
+ * The day V keeps: the phone's claim, never before the record's seal ends (the later of the stage's normal release, the
+ * first 00:00 UTC at or after it closes, and the first 00:00 UTC at least 90 days after the ballot reached Intake), and never
+ * after the first 00:00 UTC at least 180 days after it reached Intake.
  */
 export function clampRelease(claim: string, closesAtMs: number, arrivalMs: number): string {
-  const normal = ceilDay(closesAtMs)
+  const floor = Math.max(ceilDay(closesAtMs), ceilDay(arrivalMs + RELEASE_SEAL_DAYS * DAY))
   const cap = ceilDay(arrivalMs + RELEASE_MAX_DAYS * DAY)
   const c = dayMs(claim)
-  return dayOf(Math.max(normal, Math.min(Number.isFinite(c) ? c : normal, cap)))
+  return dayOf(Math.max(floor, Math.min(Number.isFinite(c) ? c : floor, cap)))
 }
 
 /**
- * The release day a phone claims for every ballot and part of a stage, covered or not (SPEC 18): the stage's normal release
- * plus 91 days, past every ballot's cap, so V keeps each record the full 90 days after it reached Intake.
+ * The release day a phone claims for a vote the shield does not cover (SPEC 18): the stage's normal release, which V moves
+ * up to the end of the record's 90-day seal.
  */
-export const releaseClaim = (closesAtMs: number): string => dayOf(ceilDay(closesAtMs) + (RELEASE_MAX_DAYS + 1) * DAY)
+export const releaseClaim = (closesAtMs: number): string => dayOf(ceilDay(closesAtMs))
+
+/**
+ * The release day a phone claims for a vote cast while the shield is on (SPEC 18): the end of the record's seal, on the
+ * phone's clock at cast, plus `holdDays` (RELEASE_HOLD_MIN_DAYS..RELEASE_HOLD_MAX_DAYS), drawn afresh for each vote.
+ */
+export function heldClaim(closesAtMs: number, castAtMs: number, holdDays: number): string {
+  if (!Number.isInteger(holdDays) || holdDays < RELEASE_HOLD_MIN_DAYS || holdDays > RELEASE_HOLD_MAX_DAYS) {
+    throw new RangeError(`a hold is ${RELEASE_HOLD_MIN_DAYS} to ${RELEASE_HOLD_MAX_DAYS} days`)
+  }
+  return dayOf(Math.max(ceilDay(closesAtMs), ceilDay(castAtMs + RELEASE_SEAL_DAYS * DAY)) + holdDays * DAY)
+}
 
 /** Whether V may release a record kept for `releaseOn` at `nowMs` on its own clock. */
 export const releasable = (releaseOn: string, nowMs: number) => nowMs >= dayMs(releaseOn)

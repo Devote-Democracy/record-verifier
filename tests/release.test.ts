@@ -10,7 +10,7 @@ import { BOUND_SCHEMES, checkBoundManifest } from '../src/manifest_bound.ts'
 import type { Envelope } from '../src/envelope.ts'
 import {
   RELEASE_ANSWER_SIZE, RELEASE_SEAL_SIZE, clampRelease, dayMs, dayOf, encodeReleaseSeal, openRecord, parseReleaseAnswer, parseReleaseRequest,
-  parseReleaseSeal, releasable, releaseAnswer, releaseClaim, releaseId, releaseRequest, releaseSealInfo, sealRecord,
+  parseReleaseSeal, releasable, releaseAnswer, releaseClaim, heldClaim, releaseId, releaseRequest, releaseSealInfo, sealRecord,
 } from '../src/release.ts'
 import type { TablePlan } from '../src/tally.ts'
 import { testRoles } from './support/roles.ts'
@@ -48,16 +48,17 @@ test('the seal: one size, exact shape, for its stage only', async () => {
   assert.equal(parseReleaseSeal(noncanonical, M), null, 'members out of order')
 })
 
-test('V clamps the day: never before the normal release, never more than 90 days after arrival', () => {
+test('V clamps the day: never before the 90-day seal ends, never more than 180 days after arrival', () => {
   const closes = Date.parse('2027-01-10T18:00:00Z')
   const arrival = Date.parse('2027-01-08T12:00:00Z')
-  assert.equal(clampRelease('2027-01-11', closes, arrival), '2027-01-11', 'an uncovered vote: the day after close')
-  assert.equal(clampRelease('2027-01-01', closes, arrival), '2027-01-11', 'a day before close is moved up to the normal release')
-  assert.equal(clampRelease('2027-03-01', closes, arrival), '2027-03-01', 'a shield end inside 90 days stands')
-  assert.equal(clampRelease('2030-01-01', closes, arrival), dayOf(Math.ceil((arrival + 90 * DAY) / DAY) * DAY), 'a rooted phone\'s claim is capped')
-  assert.equal(clampRelease('nonsense', closes, arrival), '2027-01-11')
-  const midnight = Date.parse('2027-01-10T00:00:00Z')
-  assert.equal(clampRelease('2027-01-01', midnight, arrival), '2027-01-10', 'a stage closing at midnight releases that day')
+  const seal = '2027-04-09' // 8 Jan 12:00 + 90 days = 8 Apr 12:00, the next 00:00
+  assert.equal(clampRelease('2027-01-11', closes, arrival), seal, 'an uncovered vote: the seal\'s end')
+  assert.equal(clampRelease('2027-01-01', closes, arrival), seal, 'an early claim is moved up to the seal\'s end')
+  assert.equal(clampRelease('2027-06-01', closes, arrival), '2027-06-01', 'a hold inside 180 days stands')
+  assert.equal(clampRelease('2030-01-01', closes, arrival), dayOf(Math.ceil((arrival + 180 * DAY) / DAY) * DAY), 'a rooted phone\'s claim is capped')
+  assert.equal(clampRelease('nonsense', closes, arrival), seal)
+  const late = Date.parse('2027-06-01T00:00:00Z')
+  assert.equal(clampRelease('2027-01-01', late, arrival), '2027-06-01', 'a stage open past the seal releases at close')
   assert.ok(!releasable('2027-01-11', dayMs('2027-01-11') - 1))
   assert.ok(releasable('2027-01-11', dayMs('2027-01-11')))
 })
@@ -113,12 +114,21 @@ test('a stage with release-v1 names V\'s own keys', () => {
   assert.ok(problems(m({ ...BOUND_SCHEMES, release: 'release-v2' }, roles)).some((p) => /must be release-v1/.test(p)))
 })
 
-test('the claim every ballot makes: V keeps each record the full 90 days after it reached Intake, covered or not', () => {
+test('the claims: an uncovered vote is kept exactly its 90-day seal, a covered one 30 to 90 days past it', () => {
+  const D = 86_400_000
   const close = Date.parse('2027-01-05T14:00:00Z')
-  assert.equal(releaseClaim(close), '2027-04-07', 'the normal release (6 Jan) plus 91 days')
+  assert.equal(releaseClaim(close), '2027-01-06', 'the normal release')
   for (const arrival of ['2026-12-17T15:00:00Z', '2027-01-01T00:00:00Z', '2027-01-05T13:59:59Z']) {
     const a = Date.parse(arrival)
-    const cap = dayOf(Math.ceil((a + 90 * 86_400_000) / 86_400_000) * 86_400_000)
-    assert.equal(clampRelease(releaseClaim(close), close, a), cap, arrival)
+    const seal = Math.ceil((a + 90 * D) / D) * D
+    assert.equal(clampRelease(releaseClaim(close), close, a), dayOf(seal), arrival)
+    // the phone's clock at cast is the arrival here; Intake's batching moves arrival by hours, never a day past the hold
+    for (const hold of [30, 61, 90]) {
+      const kept = dayMs(clampRelease(heldClaim(close, a, hold), close, a))
+      assert.equal(kept, seal + hold * D, `${arrival} +${hold}`)
+    }
   }
+  assert.throws(() => heldClaim(close, close, 29))
+  assert.throws(() => heldClaim(close, close, 91))
+  assert.throws(() => heldClaim(close, close, 40.5))
 })
