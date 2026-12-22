@@ -85,6 +85,7 @@ ciphertexts, signatures), as each schema field says.
 | `received` | at close (`bound-record-v1` and `-v2`) | One root over every voting key's chain head: every ballot received, counted or not (section 14); under `-v2` also the delegation root (17.6) |
 | `collective` | when a collective registers, rotates keys or closes (`stance-v1`) | Its id, its admins' stance keys, the publisher's admission signature (17.2) |
 | `stance` | before a stage's stance lock (`stance-v1`) | One collective's signed choice on one stage (17.2) |
+| `follows` | at a `standing-v1` stage's close (`follows-v1`) | Each collective's vote-follower count, noised, above a floor (17.5) |
 
 ## 5. Schemes (version 1 registry)
 
@@ -1100,10 +1101,28 @@ as a carry is. The `C_sel` entry of a selected part is `{ "stage": <carrier leaf
 
 ### 17.5 What is published
 
-Nothing about delegation beyond the stances themselves. A `tally` under `prio3-bound-v2` has 15.7's shape: delegated
-parts are ordinary valid ballots inside `totals` and the tables. No count of delegated votes, per stage or per collective,
-is ever published, even rounded or above a minimum: an aggregate count would let a buyer who runs a collective pay its
-followers per head.
+A `tally` under `prio3-bound-v2` has 15.7's shape: delegated parts are ordinary valid ballots inside `totals` and the
+tables. No count of delegated votes per stage is published.
+
+**Vote-follower counts (`follows-v1`).** At each `standing-v1` stage's close, A publishes one `follows` entry:
+```json
+{ "manifest": <the stage's leaf index>, "scheme": "follows-v1", "asOf": <when the stage closed>, "sigma": 10, "floor": 100,
+  "counts": { <collective>: <n> } }
+```
+- **What is counted.** For each collective `f`, the labels whose current instruction (17.4's account rules: the latest not
+  void, under the label's current key) names `f` in `follow`, whatever its topics. A label counts once per collective however
+  many instructions it sent. Instructions reach A only through Intake, signed with the label's voting key (17.3), so
+  nobody can add a count without a verified voter's key, and nothing on the wire says who follows whom.
+- **Noise.** Each count gets discrete Gaussian noise with standard deviation `sigma`, drawn from a stream keyed by A's own
+  secret and the collective and its true count: the same count always gets the same noise, so publishing it again at
+  every close can't average the noise away.
+- **The floor.** A noised count below `floor` is left out, as is a collective nobody follows. A reader shows a count
+  rounded to the nearest 100.
+
+**What this publishes, accepted by the owner:** a collective's approximate following. A buyer who runs a collective could
+pay its followers per head in aggregate, and comparing counts across closes narrows down how many joined or left between
+them. Rounding, the floor and the noise blunt that, and the counts move only at closes. A's count can't be checked from
+public data, since instructions are sealed; it rests on A's attested code, like A's selection of delegated parts.
 
 ### 17.6 Delegation chains
 
@@ -1256,6 +1275,10 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 14 (2026-12-22):** vote-follower counts (17.5): the `follows` entry (`follows-v1`), published by A at each
+  `standing-v1` stage's close, noised and floored. Schema `follows` in `schemas/record-v1.schema.json`; `followsBody`,
+  `latestFollows`.
 
 - **Draft 13 (2026-12-21):** the 90-day seal is V's floor for every record, and the shield holds a covered vote a further
   30..90 days, drawn per vote (section 18): V's `floor` and `cap` (arrival + 180 days), `releaseClaim` (uncovered: the

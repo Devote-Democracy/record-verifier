@@ -20,9 +20,10 @@ export {
 export {
   DELEGATION_SCHEME, STANCE_SCHEME, BOUND_RECORD_V2, TALLY_V2, MAX_FOLLOW, MAX_TOPICS, STANCE_LOCK_LEAD_HOURS, planKey, stanceLockAt, checkDelegationManifest,
   sameBillTopics, collectivePayload, stancePayload, keyIdOf, verifyP256, countingStances, stanceInForce, checkRule, ruleDigest, partSigPayload,
+  FOLLOWS_SCHEME, FOLLOWS_FLOOR, FOLLOWS_SIGMA, followsBody, latestFollows,
   selectDelegation, deriveDelegChainKey, delegSlot, delegStart, partsDigest, delegHead, buildDelegLeaf, buildDelegTree, delegShardPath,
   checkDelegationRecord,
-  type StanceKey, type CollectiveBody, type StanceBody, type Witnessed, type DelegStage, type FollowEntry, type Rule, type SelectionStage,
+  type StanceKey, type CollectiveBody, type StanceBody, type FollowsBody, type Witnessed, type DelegStage, type FollowEntry, type Rule, type SelectionStage,
   type PartRef, type DelegLink, type ReceivedInstruction, type DelegationRecord, type DelegationCheck,
 } from './deleg.ts'
 export { BALLOT_CHAIN, DELEG_CHAIN, type ChainNames } from './bound.ts'

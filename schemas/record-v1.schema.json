@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "v": { "const": 1 },
-    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor", "received", "cutoff", "collective", "stance"] },
+    "type": { "enum": ["manifest", "admission", "revocation", "ballot", "reveal", "tally", "snapshot", "query", "audit", "appBuild", "anchor", "received", "cutoff", "collective", "stance", "follows"] },
     "schemes": { "$ref": "#/$defs/schemes" },
     "body": { "type": "object" }
   },
@@ -33,7 +33,8 @@
       "then": { "properties": { "schemes": { "required": ["record", "tally", "stance"], "properties": { "record": { "const": "bound-record-v2" }, "tally": { "const": "prio3-bound-v2" }, "delegation": { "const": "standing-v1" }, "stance": { "const": "stance-v1" } } },
                                 "body": { "required": ["topics", "stanceLockAt", "planKey", "collectiveKeys"] } } } },
     { "if": { "properties": { "type": { "const": "collective" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/collective" } } } },
-    { "if": { "properties": { "type": { "const": "stance" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/stance" } } } }
+    { "if": { "properties": { "type": { "const": "stance" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/stance" } } } },
+    { "if": { "properties": { "type": { "const": "follows" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/follows" } } } }
   ],
   "$defs": {
     "hex32": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
@@ -490,6 +491,20 @@
         "signedAt": { "$ref": "#/$defs/isoTime" },
         "keyId": { "$ref": "#/$defs/b64u" },
         "sig": { "$ref": "#/$defs/b64u" }
+      }
+    },
+    "follows": {
+      "type": "object",
+      "description": "follows-v1 (SPEC.md 17.5): each collective's vote-follower count, noised, at a standing-v1 stage's close; counts below the floor are left out.",
+      "required": ["manifest", "scheme", "asOf", "sigma", "floor", "counts"],
+      "additionalProperties": false,
+      "properties": {
+        "manifest": { "$ref": "#/$defs/leafIndex" },
+        "scheme": { "const": "follows-v1" },
+        "asOf": { "$ref": "#/$defs/isoTime" },
+        "sigma": { "type": "number", "exclusiveMinimum": 0 },
+        "floor": { "type": "integer", "minimum": 1 },
+        "counts": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9_-]{1,128}$" }, "additionalProperties": { "type": "integer", "minimum": 1 } }
       }
     },
     "cutoff": {

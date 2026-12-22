@@ -83,3 +83,18 @@ test('collective, stance and a v2 received entry validate', () => {
   const root = '0'.repeat(64)
   assert.ok(validateEnvelope({ v: 1, type: 'received', body: { manifest: 3, root, shardBits: 0, leafCount: 5, delegations: { root, shardBits: 0, leafCount: 5 } } }).ok)
 })
+
+test('follows-v1 (17.5): the body A publishes, its floor, and its schema', async () => {
+  const { followsBody, latestFollows, FOLLOWS_FLOOR } = await import('../src/index.ts')
+  const counts = new Map([['greens', 240], ['reds', 95], ['blues', 0], ['tiny', 3]])
+  const noise = (f: string, n: number) => (f === 'reds' ? 7 : f === 'greens' ? -4 : 0) + 0 * n
+  const b = followsBody(12, '2027-01-10T18:00:00Z', counts, noise)
+  assert.deepEqual(b.counts, { greens: 236, reds: 102 }, 'noised, below the floor left out, nobody-follows left out')
+  assert.equal(b.floor, FOLLOWS_FLOOR)
+  assert.ok(validateEnvelope({ v: 1, type: 'follows', body: b }).ok)
+  assert.equal(validateEnvelope({ v: 1, type: 'follows', body: { ...b, counts: { greens: 0 } } }).ok, false, 'no zero counts')
+  assert.equal(validateEnvelope({ v: 1, type: 'follows', body: { ...b, labels: ['x'] } }).ok, false, 'nothing else on the log')
+  const later = followsBody(13, '2027-02-01T18:00:00Z', new Map([['greens', 300]]), () => 0)
+  assert.equal(latestFollows([later, b])?.manifest, 13)
+  assert.equal(latestFollows([]), null)
+})

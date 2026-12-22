@@ -377,3 +377,36 @@ export async function checkDelegationRecord(input: {
   if (view.coercionNote) return { verdict: 'coercion-note', pass: false, ...base, reason: 'Your last instruction was received. An instruction from your key this stage was sent in coercion mode.' }
   return { verdict: 'received', pass: true, ...base, reason: 'Your last instruction was received before the cutoff, as your record shows.' }
 }
+
+// ---- 17.5: vote-follower counts (`follows-v1`) ----
+
+export const FOLLOWS_SCHEME = 'follows-v1'
+/** A count is published only at or above this, after noise. */
+export const FOLLOWS_FLOOR = 100
+/** The discrete Gaussian's standard deviation, per collective. */
+export const FOLLOWS_SIGMA = 10
+
+/** The `follows` entry's body (17.5). */
+export type FollowsBody = { manifest: number; scheme: 'follows-v1'; asOf: string; sigma: number; floor: number; counts: Record<string, number> }
+
+/**
+ * The body A publishes at a stage's close, from each collective's true count and its noise (17.5): noised counts below the
+ * floor are left out, and so are collectives with no follower.
+ */
+export function followsBody(manifest: number, asOf: string, counts: Map<string, number>, noiseOf: (collective: string, count: number) => number): FollowsBody {
+  const out: Record<string, number> = {}
+  for (const f of [...counts.keys()].sort()) {
+    const n = counts.get(f)!
+    if (n <= 0) continue
+    const noised = n + noiseOf(f, n)
+    if (noised >= FOLLOWS_FLOOR) out[f] = noised
+  }
+  return { manifest, scheme: FOLLOWS_SCHEME, asOf, sigma: FOLLOWS_SIGMA, floor: FOLLOWS_FLOOR, counts: out }
+}
+
+/** The latest count per collective over `follows` entries in log order: a collective missing from the latest entry is below the floor. */
+export function latestFollows(entries: FollowsBody[]): FollowsBody | null {
+  let best: FollowsBody | null = null
+  for (const e of entries) if (!best || Date.parse(e.asOf) >= Date.parse(best.asOf)) best = e
+  return best
+}
