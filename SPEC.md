@@ -1,10 +1,11 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 11**, 2026-12-21. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 15**, 2026-12-27. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
-draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18).
+draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
+draft 15 adds the registry's anchored heads (section 19).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -86,6 +87,7 @@ ciphertexts, signatures), as each schema field says.
 | `collective` | when a collective registers, rotates keys or closes (`stance-v1`) | Its id, its admins' stance keys, the publisher's admission signature (17.2) |
 | `stance` | before a stage's stance lock (`stance-v1`) | One collective's signed choice on one stage (17.2) |
 | `follows` | at a `standing-v1` stage's close (`follows-v1`) | Each collective's vote-follower count, noised, above a floor (17.5) |
+| `registry` | hourly while the registry runs (`registry-head-v1`) | The head of the registry's own log, signed by the registry (section 19) |
 
 ## 5. Schemes (version 1 registry)
 
@@ -1260,6 +1262,37 @@ drand rounds it verifies (section 16's network), so the host can delay a release
 **What V learns:** each record's release day and arrival time, never the voter, the label, the ballot or the choice. Days
 shared by many records group them only coarsely; that is why the days are whole UTC days.
 
+## 19. The registry's log (`registry-head-v1`)
+
+The **registry** (R) keeps voting accounts: which phone may vote for which label, cancelled votes and recoveries. It writes
+every change to its own log, a hash chain whose contents are sealed so that only A, the selection service, can read them.
+A replays that log at each close to decide which ballots count. A log that only R and A see could be rewritten, or put back
+to an earlier copy, without anyone outside noticing. So R's log is fixed in this record:
+
+```json
+{ "scheme": "registry-head-v1", "head": <hex32>, "at": <time>, "keyId": <R's key id>, "publicKey": <b64u>, "sig": <b64u> }
+```
+
+- `head` is the hash of the last entry of R's log at the end of R's hourly job, and `at` the time R fixed it.
+- `sig` is R's Ed25519 signature, by `publicKey`, over
+  `"devote/vote-registry/head/v1" || 0x00 || JCS({ "v": 1, "head": head, "at": at })`.
+- The publisher appends one entry an hour while R runs, and none when the head hasn't moved. The record's anchors
+  (section 7) then cover it like any other entry.
+
+**A's check.** Before a close, A MUST read the record's `registry` entries, then R's log, and MUST refuse to close if any
+entry isn't signed by the R key it was released with, if any `head` isn't the hash of an entry in R's log, or if
+the heads don't come in the log's order.
+
+**What anyone can check:** each head is signed, by one unchanging key, with times that only move forward, and none is missing
+for longer than R was stopped.
+
+**Why there is no count.** Between its hourly jobs R writes an entry whenever somebody changes something, so the number of
+entries would show when, and in a small stage perhaps who. The entry MUST NOT carry it, and R MUST fix the head only in
+its hourly job. Every entry R seals has fresh randomness, so `head` says nothing about what or how much was written.
+
+**What this doesn't show.** A change made and rolled back within the same hour, before any head holding it was
+published, leaves no trace here. And the outside world can't replay R's log: that A did rests on A's attested code.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -1275,6 +1308,9 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 15 (2026-12-27):** the registry's anchored heads (section 19): the `registry` entry (`registry-head-v1`). Schema
+  `registry`; `registryHeadPayload`, `registryHeadSigned`, `checkRegistryHeads`.
 
 - **Draft 14 (2026-12-22):** vote-follower counts (17.5): the `follows` entry (`follows-v1`), published by A at each
   `standing-v1` stage's close, noised and floored. Schema `follows` in `schemas/record-v1.schema.json`; `followsBody`,

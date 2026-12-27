@@ -63,3 +63,4 @@ export {
   clampRelease, releasable, dayOf, dayMs, releaseRequest, parseReleaseRequest, releaseAnswer, parseReleaseAnswer, sealRecord, openRecord,
   type ReleaseSeal,
 } from './release.ts'
+export { REGISTRY_HEAD_SCHEME, registryHeadPayload, registryHeadSigned, registryHeads, checkRegistryHeads, type RegistryHeadBody } from './registry.ts'

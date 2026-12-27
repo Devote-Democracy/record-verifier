@@ -20,7 +20,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, TALLY_SCHEME, usesBoundRecord } from '../src/index.ts'
+import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, TALLY_SCHEME, usesBoundRecord } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
@@ -49,6 +49,9 @@ if (command === 'log') {
     const b = e.envelope.body
     console.log(`  manifest #${e.index}: ${b.legislation.title} · ${b.stage.label} · ${b.opensAt} to ${b.closesAt}`)
   }
+  const heads = await checkRegistryHeads(log.entries)
+  for (const p of heads) console.log(`  error (#${p.index}): ${p.message}`)
+  if (heads.length) process.exit(1)
 } else if (command === 'tally') {
   const { tally, issues } = checkTallyStage(log.entries, manifestIndex())
   for (const i of issues) console.log(`  ${i.severity}${i.entry !== undefined ? ` (#${i.entry})` : ''}: ${i.message}`)
