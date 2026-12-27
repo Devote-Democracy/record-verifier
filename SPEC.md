@@ -82,6 +82,7 @@ ciphertexts, signatures), as each schema field says.
 | `query` | per enclave query | What was asked of the live data and when (never the answer) |
 | `audit` | periodically | Eligibility checks: member counts, billing reconciliation, sampling |
 | `appBuild` | per app release | The hash of a released app build |
+| `builds` | when a stage's approved builds change (`app-builds-v1`) | The builds added to or taken off one open stage's list, and why (section 20) |
 | `anchor` | per anchor | Proof that a checkpoint was fixed in a public chain |
 | `received` | at close (`bound-record-v1` and `-v2`) | One root over every voting key's chain head: every ballot received, counted or not (section 14); under `-v2` also the delegation root (17.6) |
 | `collective` | when a collective registers, rotates keys or closes (`stance-v1`) | Its id, its admins' stance keys, the publisher's admission signature (17.2) |
@@ -104,6 +105,7 @@ ciphertexts, signatures), as each schema field says.
 | tally | `prio3-bound-v2` | Section 17.8: `prio3-bound-v1` plus delegation parts. Only with `bound-record-v2` |
 | delegation | `standing-v1` | Section 17: standing delegation to a collective, applied at close |
 | stance | `stance-v1` | Section 17.2: collectives' signed stances on the log |
+| builds | `app-builds-v1` | Section 20: the app builds a stage takes ballots from |
 | disclosure | `sdc-kl-v1` | Section 10 |
 | slice | `confidential-space-dp-v1` | Live slices from an attested Google Confidential Space workload, minimum group size plus differential-privacy noise |
 | anchor | `ots-bitcoin-v1`, `ethereum-l1-v1` | Section 7 |
@@ -841,7 +843,7 @@ can have different blob sizes, which the relay sees; the stage opener keeps stag
 one size where it can. `kind` is `ballot`; other kinds (test ballots, cover traffic) come with their features,
 at the same size. A stage that declares `release-v1` (section 18) adds a third member, `"r": { "enc": <b64u>, "ct": <b64u> }`,
 the V part, and its N counts the V part's sealed length too; Intake holds it and passes it to V in its batches, like the
-halves.
+halves. A stage that declares `app-builds-v1` (section 20) adds `"build": <leaf index>`, the phone's own `appBuild` entry.
 
 **Intake's checks.** Intake opens the blob, reads its manifest, and refuses it unless the stage is accepting
 ballots, the plaintext is exactly the stage's `blobSize` with zero padding, the JSON is canonical with exactly
@@ -857,7 +859,7 @@ size whatever the outcome, so neither timing nor length says how it went. An acc
 where each Intake instance signs, with ECDSA P-256 and SHA-256 as raw `r || s`,
 `"devote-record/intake-receipt/v1" || 0x00 || JCS({ "at", "blob", "manifest" })`. The phone checks the receipt
 against the Intake keys it pins and the quorum it needs, and keeps it as evidence that its ballot arrived.
-A refused blob gets `{ "v": 1, "refused": <reason> }`. Both answers are padded with spaces to 1024 bytes.
+A refused blob gets `{ "v": 1, "refused": <reason> }`: `malformed`, `closed`, or `build` (section 20). Both answers are padded with spaces to 1024 bytes.
 
 **Arrival time.** `at` is the time A orders the ballot by against R's log (15.9). Halves leave Intake in
 shuffled batches of a constant size at a constant rate, topped up with padding; an aggregator drops what
@@ -1293,6 +1295,39 @@ its hourly job. Every entry R seals has fresh randomness, so `head` says nothing
 **What this doesn't show.** A change made and rolled back within the same hour, before any head holding it was
 published, leaves no trace here. And the outside world can't replay R's log: that A did rests on A's attested code.
 
+## 20. Approved app builds (`app-builds-v1`)
+
+A last-minute release of a tampered app is the cheapest way to change many votes at once. This scheme makes every build that may
+vote public before the vote, and keeps the list still while people are voting.
+
+**Builds.** Every release of the voting app has an `appBuild` entry (section 4): its `platform` (`ios` or `android`), `version`,
+`build` (the store's build number), the SHA-256 of the file sent to the store, and the public source commit it was built from.
+Checkpoints are timed and countersigned, so the record shows how long a build was public before a stage used it.
+
+**A stage's list.** A manifest with `schemes.builds = "app-builds-v1"` carries `"builds": [<leaf index>, ...]`: 1 to 32
+`appBuild` entries of phone apps, logged before the manifest, in ascending order. The list is fixed when the stage opens. Only a `builds`
+entry changes it, for the rest of that stage:
+```json
+{ "scheme": "app-builds-v1", "manifest": <leaf index>, "add": [<leaf index>, ...], "remove": [<leaf index>, ...], "reason": <text> }
+```
+It is for emergencies: withdrawing a build found to be bad, or adding the fix. `reason` says which. Changes apply in log order.
+
+**The phone** finds the entry for its own platform, version and build among the stage's approved builds before it casts. If there is
+none it MUST NOT send a ballot, and tells the voter to update the app. Otherwise it puts that entry's leaf index in the blob as `build`
+(15.10).
+
+**Intake** MUST refuse, with `build`, a blob whose `build` isn't on the stage's list as the log stands when the blob arrives. It
+MUST NOT pass a blob's build on, to A, B, V or anyone, or keep it: `build` is not in the halves and not in the voter's record.
+A ballot taken before its build was withdrawn stays; the voter can vote again from another build.
+
+**What anyone can check** (`checkBuilds`): every list and change names phone builds logged earlier, and every change is there with
+its reason.
+
+**What this doesn't show.** A build's word about itself proves nothing: a tampered build can name an approved one, and Intake
+can't tell. Catching that rests on checks from outside the app: rebuilding a build from its public source, the phone maker's own
+attestation of the app, voters checking their recorded vote, and comparing results between builds. How many ballots were refused
+isn't published either.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -1308,6 +1343,9 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 16 (2026-12-27):** approved app builds (section 20): scheme `app-builds-v1`, the manifest's `builds`, the `builds` entry, and
+  `build` in Intake's blob (15.10). Stages without the scheme are unchanged. `approvedBuilds`, `buildIndexOf`, `checkBuilds`.
 
 - **Draft 15 (2026-12-27):** the registry's anchored heads (section 19): the `registry` entry (`registry-head-v1`). Schema
   `registry`; `registryHeadPayload`, `registryHeadSigned`, `checkRegistryHeads`.

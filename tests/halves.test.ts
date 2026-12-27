@@ -143,6 +143,13 @@ test('the Intake blob: one size per stage, exact shape, and receipts that need a
   assert.equal(parseBlob(plan, M, encodeBlob(plan, M, short, sealed('b', 2))), null, 'a half of the wrong size')
   const extra = padTo(utf8(canonicalize({ v: 1, kind: 'ballot', manifest: M, a: {}, b: {}, label: 'x' })), blobSize(plan))
   assert.equal(parseBlob(plan, M, extra), null, 'a stray member')
+  // app-builds-v1 (section 20): the build is there exactly when the stage has a list, and the size doesn't change
+  const named = encodeBlob(plan, M, sealed('a', 1), sealed('b', 2), undefined, 7)
+  assert.equal(named.length, plain.length)
+  assert.equal(parseBlob(plan, M, named, false, true)?.build, 7)
+  assert.equal(parseBlob(plan, M, named), null, 'a build where the stage has no list')
+  assert.equal(parseBlob(plan, M, plain, false, true), null, 'no build where the stage has a list')
+  for (const bad of [-1, 1.5, '7']) assert.equal(parseBlob(plan, M, encodeBlob(plan, M, sealed('a', 1), sealed('b', 2), undefined, bad as number), false, true), null, `build ${bad}`)
 
   const keys = await Promise.all([0, 1, 2].map(() => crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify'])))
   const spkis = await Promise.all(keys.map(async (k) => new Uint8Array(await crypto.subtle.exportKey('spki', k.publicKey))))

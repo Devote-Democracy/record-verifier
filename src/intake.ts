@@ -25,7 +25,7 @@ export const INTAKE_INFO = domain('intake')
 
 export type SealedWire = { enc: string; ct: string }
 /** The blob's plaintext before padding. `kind` is "ballot"; other kinds come with their features, at the same size. */
-export type IntakeBlob = { v: 1; kind: 'ballot'; manifest: number; a: SealedWire; b: SealedWire; r?: SealedWire }
+export type IntakeBlob = { v: 1; kind: 'ballot'; manifest: number; a: SealedWire; b: SealedWire; r?: SealedWire; build?: number }
 
 /** A sealed half's length on the wire: X-Wing's `enc`, then the padded half and the tag. */
 export const sealedHalfSize = (plan: TablePlan, role: 'a' | 'b') => XWING_ENC_SIZE + halfSize(plan, role) + AEAD_TAG_SIZE
@@ -56,9 +56,12 @@ const isSealed = (x: unknown, len: number): x is SealedWire => !!x && typeof x =
 type Raw = { enc: Uint8Array; ct: Uint8Array }
 const wire = (x: Raw): SealedWire => ({ enc: toBase64Url(x.enc), ct: toBase64Url(x.ct) })
 
-/** The blob's padded plaintext, ready to seal to Intake. `r`, the V part, goes in exactly when the stage declares `release-v1`. */
-export function encodeBlob(plan: TablePlan, manifest: number, a: Raw, b: Raw, r?: Raw): Uint8Array {
-  const blob: IntakeBlob = { v: 1, kind: 'ballot', manifest, a: wire(a), b: wire(b), ...(r ? { r: wire(r) } : {}) }
+/**
+ * The blob's padded plaintext, ready to seal to Intake. `r`, the V part, goes in exactly when the stage declares `release-v1`;
+ * `build`, the leaf index of the phone's `appBuild` entry, exactly when it declares `app-builds-v1` (section 20).
+ */
+export function encodeBlob(plan: TablePlan, manifest: number, a: Raw, b: Raw, r?: Raw, build?: number): Uint8Array {
+  const blob: IntakeBlob = { v: 1, kind: 'ballot', manifest, a: wire(a), b: wire(b), ...(r ? { r: wire(r) } : {}), ...(build === undefined ? {} : { build }) }
   return padTo(utf8(canonicalize(blob)), blobSize(plan, !!r))
 }
 
@@ -74,21 +77,22 @@ export function blobManifest(plain: Uint8Array): number | null {
 
 /**
  * Intake's check of an opened blob (15.10): exactly the stage's size, zero padding, canonical JSON of exactly this shape,
- * and each sealed half exactly its sealed size; with `release` (the stage declares `release-v1`), also the V part. Null
- * otherwise.
+ * and each sealed half exactly its sealed size; with `release` (the stage declares `release-v1`), also the V part; with
+ * `builds` (it declares `app-builds-v1`), also the build the phone names, which the caller holds to the stage's list. Null otherwise.
  */
-export function parseBlob(plan: TablePlan, manifest: number, plain: Uint8Array, release = false): { a: Raw; b: Raw; r?: Raw } | null {
+export function parseBlob(plan: TablePlan, manifest: number, plain: Uint8Array, release = false, builds = false): { a: Raw; b: Raw; r?: Raw; build?: number } | null {
   const json = unpad(plain, blobSize(plan, release))
   if (!json) return null
   let x: Record<string, unknown>
   try { x = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(json)) } catch { return null }
   if (!x || typeof x !== 'object' || Array.isArray(x) || canonicalize(x) !== new TextDecoder().decode(json)) return null
-  const keys = release ? 'a,b,kind,manifest,r,v' : 'a,b,kind,manifest,v'
+  const keys = ['a', 'b', ...(builds ? ['build'] : []), 'kind', 'manifest', ...(release ? ['r'] : []), 'v'].join()
   if (Object.keys(x).sort().join() !== keys || x['v'] !== 1 || x['kind'] !== 'ballot' || x['manifest'] !== manifest) return null
   if (!isSealed(x['a'], halfSize(plan, 'a') + AEAD_TAG_SIZE) || !isSealed(x['b'], halfSize(plan, 'b') + AEAD_TAG_SIZE)) return null
   if (release && !isSealed(x['r'], RELEASE_SEAL_SIZE + AEAD_TAG_SIZE)) return null
+  if (builds && !(Number.isSafeInteger(x['build']) && (x['build'] as number) >= 0)) return null
   const raw = (s: SealedWire) => ({ enc: fromBase64Url(s.enc), ct: fromBase64Url(s.ct) })
-  return { a: raw(x['a']), b: raw(x['b']), ...(release ? { r: raw(x['r'] as SealedWire) } : {}) }
+  return { a: raw(x['a']), b: raw(x['b']), ...(release ? { r: raw(x['r'] as SealedWire) } : {}), ...(builds ? { build: x['build'] as number } : {}) }
 }
 
 /** A receipt from Intake: the stage, SHA-256 of the wire blob, the arrival time (ms), and its instances' signatures. */

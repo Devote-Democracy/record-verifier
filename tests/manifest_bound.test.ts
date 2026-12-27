@@ -98,3 +98,13 @@ test('follows-v1 (17.5): the body A publishes, its floor, and its schema', async
   assert.equal(latestFollows([later, b])?.manifest, 13)
   assert.equal(latestFollows([]), null)
 })
+
+test('approved app builds: the list and its scheme come together (section 20)', () => {
+  const on = { ...BOUND_SCHEMES, builds: 'app-builds-v1' }
+  const m = manifest({ builds: [3, 7] }, on)
+  assert.ok(validateEnvelope(m).ok, JSON.stringify(validateEnvelope(m)))
+  assert.deepEqual(checkBoundManifest(m), [])
+  assert.ok(checkBoundManifest(manifest({}, on)).some((p) => /builds lists/.test(p)))
+  assert.ok(checkBoundManifest(manifest({ builds: [3] })).some((p) => /needs schemes\.builds/.test(p)))
+  assert.equal(validateEnvelope(manifest({ builds: [] }, on)).ok, false)
+})

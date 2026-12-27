@@ -63,4 +63,7 @@ export {
   clampRelease, releasable, dayOf, dayMs, releaseRequest, parseReleaseRequest, releaseAnswer, parseReleaseAnswer, sealRecord, openRecord,
   type ReleaseSeal,
 } from './release.ts'
+export {
+  BUILDS_SCHEME, MAX_STAGE_BUILDS, usesBuilds, checkBuildsField, approvedBuilds, buildIndexOf, checkBuilds, type BuildsBody, type AppBuildBody,
+} from './builds.ts'
 export { REGISTRY_HEAD_SCHEME, registryHeadPayload, registryHeadSigned, registryHeads, checkRegistryHeads, type RegistryHeadBody } from './registry.ts'

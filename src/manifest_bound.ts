@@ -1,4 +1,5 @@
 import { fromBase64Url } from './bytes.ts'
+import { checkBuildsField } from './builds.ts'
 import { CUTOFF_SCHEME } from './cutoff.ts'
 import type { Envelope } from './envelope.ts'
 import { TALLY_SCHEME, checkTablePlan, tablePlanOf, type TableFieldLevel } from './tally.ts'
@@ -62,6 +63,7 @@ export function checkBoundManifest(manifest: Envelope): string[] {
   const want = s.delegation !== undefined || s.record === DELEG_SCHEMES.record ? DELEG_SCHEMES : BOUND_SCHEMES
   for (const [k, v] of Object.entries(want)) if (s[k] !== v) out.push(`schemes.${k} must be ${v}`)
   if (s.release !== undefined && s.release !== 'release-v1') out.push('schemes.release, when present, must be release-v1')
+  out.push(...checkBuildsField(manifest))
   const b = manifest.body
   const plan = tablePlanOf(manifest)
   if (!plan) out.push('a bound-record stage declares its tableFields and tables (15.1)')
