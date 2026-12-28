@@ -1339,6 +1339,7 @@ of after the vote.
 - `list(role, image, evidence)`: the image counts for that role from **14 days** later. Once per role and image, for good.
 - `withdraw(role, image, reason)`: the image stops counting at once, with a public reason, and can't be listed again.
 - `anchor(log, size, root)`: a log's fingerprint. A log only grows, and a size keeps the first root it was given.
+  Only the contract's `anchorer` writes these, and it can do nothing else; the owner can't be the same key.
 
 `role` is keccak-256 of `a`, `b`, `intake`, `v` or `r` (the registry); `image` is the image's SHA-256 digest; `evidence` is the
 SHA-256 of a public file naming the image's source commit, its build record and the firmware versions the chip makers endorse;
