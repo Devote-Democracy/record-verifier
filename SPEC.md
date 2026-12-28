@@ -1,6 +1,6 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 17**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 18**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
@@ -730,22 +730,18 @@ One per stage, after its `received` entry. Schema: `tallyPrio3` in `schemas/reco
   "receipts": [ { "role": "selection" | "aggregation" | "publish", "imageId": <hex>, "uri", "sha256": <hex> } ] }
 ```
 
-The three **receipts** are RISC Zero receipts. Their image ids are reproducible builds of public code:
-- **`selection` (A).** From the registration log head at T, the stage's `received` root and those of earlier
-  stages, and the beacon, it proves that A:
-  - selected exactly `C_sel`, or that the stage has no result;
-  - checked each selected half against its `hA_t`;
-  - computed its verifier list honestly;
-  - summed over the valid set.
-
-  It outputs `csel`, the counts, `verifyA` and the `ta` hashes.
-- **`aggregation` (B).** It proves the same for B's halves, against `hB_t`, and outputs `verifyB` and the
-  `tb` hashes.
+The **receipts** are RISC Zero receipts. Their image ids are reproducible builds of public code, and 15.12 says exactly what each
+one states:
+- **`selection` (A).** From the registration log head at T, the stage's `received` root and those of earlier stages, it proves
+  that A selected exactly `C_sel`, or that the stage has no result.
+- **`aggregation`, twice: A's and B's.** Each aggregator proves that it checked every selected half it holds against the ballot's
+  commitment, computed its verifier list honestly, and summed over exactly the valid ballots.
 - **`publish` (B).** It proves that the published totals and tables are 15.6 applied to `TA_t + TB_t`.
 
 **Each result's fields:**
-- **`result: counted`** requires all three receipts and every field except `reason`.
-- **`below-k`** gives `valid` and `invalid`, but no totals, tables or report.
+- **`result: counted`** requires all four receipts and every field except `reason`.
+- **`below-k`** gives `valid`, `invalid` and the commitments, but no totals, tables or report. It needs all four receipts too: they
+  prove that too few ballots counted, which would otherwise be B's word.
 - **`flood`** gives only the selection receipt.
 
 ### 15.8 What anyone can check
@@ -893,6 +889,38 @@ A stage under the bound record declares `schemes` `{ "record": "bound-record-v1"
   own. A stage without that scheme has no `release`.
 
 `checkBoundManifest` checks what the schema can't: the schemes, the plan, the keys, the hours.
+
+### 15.12 What the receipts state
+
+A proof program ends by writing its **journal**: one canonical JSON object. A receipt proves that the program with that image id
+wrote exactly those bytes. A checker builds the journal it expects from the record (`expectedJournals`) and compares bytes, so there
+is nothing in a journal to interpret. `proof/` holds the programs' statements in Rust; `tests/vectors/proofs-v1.json` holds them and
+this package to the same bytes. `H(name, x)` is `SHA-256("devote-record/" || name || "/v1" || 0x00 || JCS(x))`.
+
+**`aggregation`**, one per aggregator:
+```json
+{ "v": 1, "statement": "aggregation", "role": "a" | "b", "manifest": <leaf index>, "plan": <H("proof-plan", { choices, tableFields, tables })>,
+  "beacons": { <leaf index>: <hex> }, "csel": <hex>, "count": <n>, "valid": <n>, "missing": <n>,
+  "own": <hex>, "other": <hex>, "agg": { t: <hex> } }
+```
+- `beacons` has the stage's beacon and that of every stage a selected ballot was cast in, and no other.
+- `csel` is over ballots in strictly rising digest order, so none is counted twice. `count` is how many.
+- `own` and `other` are the hashes of its own verifier list, which the program computes, and of the other aggregator's, which it is
+  given. Each proof fixes what the other was given: A's `own` is B's `other`, and the reverse.
+- `agg` are the hashes of its aggregate share per table (15.6), over the `valid` ballots.
+- **`missing`** is how many selected ballots the aggregator says it holds no matching half of. A proof can't show that something is
+  absent, so this is the aggregator's word, and a checker shows it. Every other invalid ballot is proved to be the phone's own doing:
+  commitments that aren't one per table, a half of the wrong length, a share that doesn't decode, or a check that fails.
+
+**`publish`:**
+```json
+{ "v": 1, "statement": "publish", "manifest": <leaf index>, "plan": <hex>, "disclosure": <H("proof-disclosure", { k, l, maxWithheldShare, minChoiceSupport })>,
+  "valid": <n>, "invalid": <n>, "ta": { t: <hex> }, "tb": { t: <hex> }, "result": <H("proof-result", …)> }
+```
+`result` is over the `tally` body's `result`, `reason`, `valid`, `invalid`, `totals`, `tables`, `disclosureReport` and `marginals`, those
+it has.
+
+**`selection`** isn't specified yet: it replays the registration log.
 
 ## 16. The hidden cutoff (`hidden-cutoff-v1`)
 
@@ -1381,6 +1409,10 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 18 (2026-12-28):** what the count's receipts state (15.12): the `aggregation` and `publish` journals. A's own checks and
+  sums move from the `selection` receipt to a second `aggregation` receipt, so a counted stage has four, and so does one below k. No stage has published a
+  counted tally yet, so nothing on the record changes.
 
 - **2026-12-28:** the log checked against its fingerprint in the contract (section 21): `compareContract`. No format changes.
 

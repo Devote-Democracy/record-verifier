@@ -1,0 +1,20 @@
+[package]
+name = "count_proof"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The statements the count's proofs prove (SPEC.md 15.12), as plain functions: no I/O, no randomness, no prover."
+
+[dependencies]
+hkdf = "=0.12.4"
+# Prio3 for prio3-bound-v1: its Prio3Histogram gives draft-irtf-cfrg-vdaf-22's test vectors byte for byte.
+prio = { version = "=0.18.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "=1.0.154", features = ["raw_value"] }
+sha2 = "=0.10.9"
+
+[dev-dependencies]
+hex = "0.4"
+
+[profile.dev]
+opt-level = 2

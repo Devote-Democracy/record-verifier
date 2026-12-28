@@ -442,10 +442,17 @@ export function checkTallyBody(plan: TablePlan, p: DisclosureParams, body: Tally
   const out: Problem[] = []
   if (body.scheme !== TALLY_SCHEME) return [`the tally scheme is ${body.scheme}, not ${TALLY_SCHEME}`]
   const roles = body.receipts.map((r) => r.role)
+  const needsAll = () => {
+    for (const role of ['selection', 'aggregation', 'publish'] as const) if (!roles.includes(role)) out.push(`the ${role} receipt is missing`)
+    if (roles.filter((x) => x === 'aggregation').length === 1) out.push('an aggregation receipt is missing: one is needed from A and one from B')
+  }
   if (body.result === 'none') {
     if (body.totals || body.tables || body.disclosureReport) out.push('a stage with no result publishes no totals or tables')
     if (body.reason === 'below-k') {
       if (body.valid === undefined || body.valid >= p.k) out.push('"below-k" needs fewer than k valid ballots')
+      if (body.invalid === undefined || !body.commitments) out.push('"below-k" gives its counts and commitments, which its receipts prove')
+      needsAll() // otherwise a result could be withheld on B's word that too few voted
+      return out
     } else if (body.reason === 'flood') {
       if (body.commitments || body.valid !== undefined) out.push('a flooded stage has no selection, so no counts or commitments')
     } else out.push('a stage with no result must give its reason')
@@ -453,7 +460,7 @@ export function checkTallyBody(plan: TablePlan, p: DisclosureParams, body: Tally
     return out
   }
   if (body.reason) out.push('a counted stage has no reason')
-  for (const role of ['selection', 'aggregation', 'publish'] as const) if (!roles.includes(role)) out.push(`the ${role} receipt is missing`)
+  needsAll()
   if (!body.commitments) out.push('a counted stage needs its commitments')
   else for (const k of ['ta', 'tb'] as const) {
     const ids = Object.keys(body.commitments[k]).sort().join(',')

@@ -78,7 +78,7 @@ async function rewrite(b: Ballot, t: string, measurement: number, addToBucket?: 
   return { ...b, commitments, digest: await ballotDigest(commitments), a: { ...b.a, [t]: { nonce, publicShare: s.publicShare, inputShare: a } }, b: { ...b.b, [t]: { nonce, publicShare: s.publicShare, inputShare: bb } } }
 }
 
-const receipts = (roles: ('selection' | 'aggregation' | 'publish')[] = ['selection', 'aggregation', 'publish']) => roles.map((role) => ({ role, imageId: '00'.repeat(32), uri: `receipts/${M}/${role}.bin`, sha256: '00'.repeat(32) }))
+const receipts = (roles: ('selection' | 'aggregation' | 'publish')[] = ['selection', 'aggregation', 'aggregation', 'publish']) => roles.map((role) => ({ role, imageId: '00'.repeat(32), uri: `receipts/${M}/${role}.bin`, sha256: '00'.repeat(32) }))
 
 /** A and B at T: the hash checks, the verifier lists, the exchange, the sums; then B publishes. */
 async function count(ballots: Ballot[], p = disclosure, tamperB?: (list: Uint8Array) => Uint8Array) {
@@ -192,6 +192,7 @@ test('public checks catch a tally that breaks the rules or does not add up', asy
   assert.match(checkTallyBody(plan, disclosure, withRows([...t.rows, { value: 'R9', counts: { aye: 0, no: 0, abstain: 0 } }])).join(), /not a value/)
   assert.match(checkTallyBody(plan, disclosure, { ...body, totals: { ...body.totals!, aye: body.totals!.aye! + 1 } }).join(), /totals do not add up/)
   assert.match(checkTallyBody(plan, disclosure, { ...body, receipts: receipts(['selection']) }).join(), /aggregation receipt is missing/)
+  assert.match(checkTallyBody(plan, disclosure, { ...body, receipts: receipts(['selection', 'aggregation', 'publish']) }).join(), /needed from A and one from B/)
   // a published small group, as a B that skipped the rules would publish it
   const small: TallyBody = { ...body, tables: [{ id: 'area', field: 'area', level: 'constituency', rows: [{ value: 'C1', counts: { aye: 12, no: 4, abstain: 0 } }, { value: 'C5', counts: { aye: 0, no: 0, abstain: 5 } }], withheld: { rows: 10, counts: { aye: 0, no: 10, abstain: 0 } } }] }
   const problems = checkTallyBody(plan, disclosure, small).join(' | ')
@@ -222,6 +223,9 @@ test('below k: no totals, no tables, and the entry says why', async () => {
   assert.equal(result.totals, undefined)
   assert.ok(validateEnvelope({ v: 1, type: 'tally', body }).ok)
   assert.deepEqual(checkTallyBody(plan, disclosure, body), [])
+  // too few voted is itself proved: B can't withhold a result on its word
+  assert.match(checkTallyBody(plan, disclosure, { ...body, receipts: receipts(['selection']) }).join(), /aggregation receipt is missing.*publish receipt is missing/)
+  assert.match(checkTallyBody(plan, disclosure, { ...body, commitments: undefined } as TallyBody).join(), /counts and commitments/)
   const flood: TallyBody = { manifest: M, scheme: TALLY_SCHEME, beacon: body.beacon, result: 'none', reason: 'flood', receipts: receipts(['selection']) }
   assert.ok(validateEnvelope({ v: 1, type: 'tally', body: flood }).ok)
   assert.deepEqual(checkTallyBody(plan, disclosure, flood), [])
