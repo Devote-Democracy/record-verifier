@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { attestedImage, checkStageMachines, compareContract, leafHash, machineList, machineProblem, MACHINE_ROLE_IDS, MACHINE_SELECTORS, rootHash, sha256, toHex, type MachineList } from '../src/index.ts'
+import { attestedImage, checkStageMachines, compareContract, leafHash, machineList, publishedMachineList, VOTE_MACHINES, machineProblem, MACHINE_ROLE_IDS, MACHINE_SELECTORS, rootHash, sha256, toHex, type MachineList } from '../src/index.ts'
 
 const CODE = '6001600255'
 const codeSha256 = createHash('sha256').update(Buffer.from(CODE, 'hex')).digest('hex')
@@ -110,4 +110,17 @@ test('a log is held to its fingerprint on Ethereum: the same, cut short, or rewr
   const changed = [...leaves]; changed[2] = leaves[3]!
   assert.equal((await compareContract(snapshot(changed), await at(6)) as { state: string }).state, 'differs')
   assert.deepEqual(await compareContract(snapshot(leaves), { head: async () => null }), { state: 'none' })
+})
+
+test('no contract is published yet; once one is, most of the nodes must answer', async () => {
+  assert.equal(VOTE_MACHINES, null)
+  assert.equal(publishedMachineList(), null)
+  const f = (up: number) => (async (url: string, init: { body: string }) => {
+    if (Number(url.slice(1)) >= up) throw new Error('down')
+    const { method, params } = JSON.parse(init.body)
+    return new Response(JSON.stringify({ result: method === 'eth_getBlockByNumber' ? { number: '0x64', hash: '0xaa' } : method === 'eth_getCode' ? `0x${CODE}` : `0x${good().answers[params[0].data.slice(2)]}` }))
+  }) as unknown as typeof fetch
+  const l = (up: number) => publishedMachineList({ contract: { address, codeSha256 }, rpcs: ['n0', 'n1', 'n2', 'n3', 'n4'], fetch: f(up) })!
+  assert.equal((await l(3).machine('a', image))!.listedAt, T0)
+  await assert.rejects(l(2).machine('a', image), /only 2 of the 3/)
 })

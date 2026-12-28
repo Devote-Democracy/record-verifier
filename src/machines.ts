@@ -1,6 +1,7 @@
 import { fromBase64Url, fromHex, toHex } from './bytes.ts'
 import type { Envelope } from './envelope.ts'
 import { sha256 } from './hash.ts'
+import { DEFAULT_ETH_RPC } from './cutoff_sources.ts'
 import { rootHash } from './merkle.ts'
 import type { LogSnapshot } from './tiles.ts'
 
@@ -139,6 +140,20 @@ export function machineList(c: MachineListConfig) {
 }
 
 export type MachineList = Pick<ReturnType<typeof machineList>, 'machine'>
+
+/**
+ * The published contract, or null: **it isn't deployed yet**. It is fixed here, in code everyone can read, so a program that checks
+ * its peers against the list can't be pointed at another one by whoever runs it.
+ */
+export const VOTE_MACHINES: { address: string; codeSha256: string } | null = null
+
+/** Reads the published contract through several operators' nodes, most of which must answer; null while there is no contract. */
+export function publishedMachineList(o: { rpcs?: string[]; fetch?: typeof fetch; contract?: typeof VOTE_MACHINES } = {}) {
+  const contract = o.contract === undefined ? VOTE_MACHINES : o.contract
+  if (!contract) return null
+  const rpcs = o.rpcs ?? DEFAULT_ETH_RPC
+  return machineList({ ...contract, rpcs, need: Math.floor(rpcs.length / 2) + 1, ...(o.fetch ? { fetch: o.fetch } : {}) })
+}
 
 /** A log's name in the contract: SHA-256 (hex) of its origin line. */
 export const contractLogId = async (origin: string): Promise<string> => toHex(await sha256(new TextEncoder().encode(origin)))

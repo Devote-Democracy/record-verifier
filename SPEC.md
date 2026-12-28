@@ -1354,6 +1354,9 @@ agree on the block's hash and on the answer; one more than 96 blocks behind the 
 **What anyone can check** (`checkStageMachines`): each role's image, as the stage's manifest attests it (15.11), was on the list and
 counting when the stage opened.
 
+**Which contract**: `VOTE_MACHINES` in this package, null until it is deployed. Programs that check each other against the list take the
+address from here, never from whoever runs them (`publishedMachineList`).
+
 **Checking the log against it** (`compareContract`): the root written for the log is the root of the log's first `size` entries. A
 fingerprint of more entries than the log shows means the copy being read is old or cut short. These fingerprints aren't entries in
 the log: the contract is where they are read. They are written about once a day and after a stage opens or closes, only of
