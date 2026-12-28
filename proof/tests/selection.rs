@@ -17,7 +17,7 @@ fn refused(i: &Input) -> String {
 }
 
 /// Everything in the journal that the reference knows.
-fn check(s: &Stage, d: &Done, whom: &str) {
+fn check(hist: &History, s: &Stage, d: &Done, whom: &str) {
     let j = journal(d);
     let mut want = json!({
         "v": 1, "statement": "selection", "manifest": s.manifest, "bill": s.bill, "stage": s.stage, "opens": s.opens, "closes": s.closes, "held": s.held,
@@ -33,6 +33,9 @@ fn check(s: &Stage, d: &Done, whom: &str) {
         let r = &x.delegations;
         want["delegations"] = json!({ "root": r.root, "shardBits": r.shard_bits, "leafCount": r.leaf_count });
         want["delegation"] = j["delegation"].clone();
+    }
+    if let Some(r) = hist.restated.filter(|_| j["from"]["accounts"].is_null()) {
+        want["restated"] = json!(r.hour);
     }
     assert_eq!(j, want, "{whom}");
 }
@@ -50,13 +53,14 @@ fn replay(hist: &History, n: usize) -> BTreeMap<u64, Done> {
             None
         };
         let d = selection(&hist.input(s, earlier.map(|e| (e.closed, &done[&e.manifest])))).unwrap_or_else(|e| panic!("{whom}: {e}"));
-        check(s, &d, &whom);
+        check(hist, s, &d, &whom);
         // the heads it passed are the record's, from the last one the proof before it passed
         let j = journal(&d);
-        let after = earlier.map_or(0, |e| hist.published.iter().map(|p| p.seq).filter(|p| *p <= e.closed).max().unwrap_or(0));
+        let start = hist.restated.map_or(0, |r| r.head);
+        let after = earlier.map_or(start, |e| hist.published.iter().map(|p| p.seq).filter(|p| *p <= e.closed).max().unwrap_or(0));
         assert_eq!(j["from"]["head"], hist.published.iter().find(|p| p.seq == after).map_or("0".repeat(64), |p| p.head.clone()), "{whom}");
         let to = hist.head_after(s.closed);
-        let heads: Vec<_> = hist.published.iter().filter(|p| p.seq > earlier.map_or(0, |e| e.closed) && p.seq <= to).map(|p| &p.head).collect();
+        let heads: Vec<_> = hist.published.iter().filter(|p| p.seq > earlier.map_or(start, |e| e.closed) && p.seq <= to).map(|p| &p.head).collect();
         assert_eq!(j["to"]["head"], **heads.last().unwrap(), "{whom}");
         let of = Sha256::digest([b"devote-record/proof-heads/v1\0", json!(heads).to_string().as_bytes()].concat());
         assert_eq!(j["heads"], hex::encode(of), "{whom}");
@@ -81,7 +85,7 @@ fn every_stage_comes_out_as_the_reference_selects_it() {
     });
 }
 
-const JOURNALS: [usize; 3] = [2, 7, 11];
+const JOURNALS: [usize; 4] = [2, 7, 11, 19];
 /// The journals of some histories, by their place in the file and their manifest, which `tests/selection.test.ts` checks as a reader of the record would.
 #[test]
 fn the_checkers_journals_are_these() {
@@ -136,6 +140,7 @@ fn where_it_starts_changes_nothing_it_says_of_the_stage() {
             assert_ne!(a["from"], b["from"]);
             for j in [&mut a, &mut b] {
                 j["from"] = Value::Null;
+                j["restated"] = Value::Null;
                 j["heads"] = Value::Null;
                 j["to"]["accounts"] = Value::Null;
                 j["to"]["bill"] = Value::Null;
@@ -367,6 +372,147 @@ fn entry(i: u64, v: Value) -> Entry {
     Entry::Committed { at: i, plain, sealed: [0; 32] }
 }
 
+/// The first stage of a history that starts at its restatement, having ballots from before it.
+#[test]
+fn a_restatement_is_read_where_the_log_has_it() {
+    let f = file();
+    let (mut tried, mut instructed) = (0, 0);
+    for hist in f.histories.iter().filter(|x| x.restated.is_some()) {
+        let r = hist.restated.unwrap();
+        let since = hist.log[r.at as usize - 1].at;
+        // an instruction that came before it did something to its account that nobody could see left out
+        let parts = |i: &Input| i.delegation.as_ref().map_or(0, |d| d.parts.len());
+        if let Some(mut i) = hist.stages.iter().filter(|s| s.stage == 1).map(|s| hist.input(s, None)).find(|i| parts(i) > 0) {
+            let part = &mut i.delegation.as_mut().unwrap().parts[0];
+            assert!(part.at >= since);
+            part.at = since - 1;
+            assert!(refused(&i).contains("an instruction from before the restatement"));
+            instructed += 1;
+        }
+        let Some(s) = first_with(hist, |s| hist.input(s, None).ballots.iter().any(|b| b.at < since)) else { continue };
+        let honest = hist.input(s, None);
+        let was = journal(&selection(&honest).unwrap());
+        assert_eq!((&was["restated"], &was["from"]["accounts"]), (&json!(r.hour), &Value::Null));
+        let starting = |seq: u64| {
+            let mut i = honest.clone();
+            i.restated = Some((seq, hist.head(seq)));
+            i.log = hist.entries(seq, r.head + honest.log.len() as u64);
+            i.published = hist.published.iter().map(|p| p.seq).filter(|p| *p > seq && honest.published.last() >= Some(p)).collect();
+            i
+        };
+        // from an earlier head, over more entries that say nothing here: the same, under that head
+        let sooner = hist.published.iter().rev().find(|p| p.seq < r.head).unwrap().seq;
+        let mut j = journal(&selection(&starting(sooner)).unwrap());
+        assert_ne!((&j["from"], &j["heads"]), (&was["from"], &was["heads"]));
+        for k in ["from", "heads", "to"] {
+            j[k] = was[k].clone();
+        }
+        assert_eq!(j, was);
+        // past it, or from the log's start, there is nothing to start from
+        let later = hist.published.iter().find(|p| p.seq > r.at).unwrap().seq;
+        assert!(refused(&starting(later)).contains("doesn't close"));
+        let mut i = starting(0);
+        i.restated = None;
+        assert!(refused(&i).contains("first form"));
+        // the head it says it came from is the one the log goes on from
+        let mut i = honest.clone();
+        i.restated = Some((r.head, [7; 32]));
+        assert_ne!(journal(&selection(&i).unwrap())["heads"], was["heads"]);
+        let mut i = honest.clone();
+        i.restated = Some((r.head + 1, hist.head(r.head)));
+        assert!(selection(&i).map_or(true, |d| journal(&d)["heads"] != was["heads"]));
+        let mut i = honest.clone();
+        i.accounts = selection(&honest).unwrap().accounts;
+        assert!(refused(&i).contains("from an earlier proof and from a restatement"));
+        // an account left out, or told twice
+        let n = (r.at - r.head) as usize;
+        assert!(says(&honest.log[n], "\"k\":\"account\""));
+        let mut i = honest.clone();
+        i.log.remove(n);
+        assert!(refused(&i).contains("breaks off"));
+        let mut i = honest.clone();
+        i.log[n + 1] = i.log[n].clone();
+        assert!(refused(&i).contains("restated twice"));
+        tried += 1;
+    }
+    assert!(tried >= 2 && instructed >= 1, "only {tried} histories have ballots from before their restatement, {instructed} of them instructions");
+}
+
+/// A made-up log with a restatement in it, one entry changed at a time.
+#[test]
+fn a_restatement_that_is_not_what_the_registry_writes_stops_it() {
+    let nobody = json!({ "who": "none", "left": 0 });
+    let state = |start: i64, stage: u32| -> Value {
+        let mut bill = json!({ "id": "b", "start": start, "len": 1, "ex": 0, "stage": stage, "later": [], "rb": 0, "qkill": nobody, "snap": [] });
+        for k in ["more", "waiting", "nores", "killed", "tko", "qkb", "hold"] {
+            bill[k] = json!(false);
+        }
+        let mut a = json!({ "vd": "d1", "epoch": 1, "pending": null, "acct": "A", "closeQ": nobody, "hrel": "none", "apt": {}, "pt": {}, "r9t": -1, "bills": [bill] });
+        for k in ["selfSusp", "aGone", "closeDue", "hblk"] {
+            a[k] = json!(false);
+        }
+        for k in ["rec90", "remLeft", "coerce", "hrT", "ct", "cdue"] {
+            a[k] = json!(0);
+        }
+        for k in ["trusted", "approved", "unbl", "rem", "kept", "apk"] {
+            a[k] = json!([]);
+        }
+        a
+    };
+    let facts = json!({ "oldKeyPC": false, "personDevs": ["d1"] });
+    let account = |state: Value| json!({ "k": "account", "label": "L", "now": 9, "state": state, "facts": facts });
+    let run = |f: &dyn Fn(&mut Vec<Value>)| {
+        let mut log = vec![
+            json!({ "k": "anything", "of": "any shape" }),
+            json!({ "k": "restate", "now": 9, "labels": 1 }),
+            account(state(10, 1)),
+            json!({ "k": "tick", "now": 9, "down": false, "facts": {} }),
+            json!({ "k": "tick", "now": 10, "down": false, "facts": {} }),
+        ];
+        f(&mut log);
+        let mut i = scene(&file()).2;
+        i.delegation = None;
+        i.published = vec![100 + log.len() as u64];
+        i.log = log
+            .into_iter()
+            .enumerate()
+            .map(|(n, mut v)| {
+                v["at"] = json!(n + 1);
+                entry(n as u64 + 1, v)
+            })
+            .collect();
+        (i.manifest, i.bill, i.restated, i.padding, i.ballots, i.leaves) = (1, "b".into(), Some((100, [1; 32])), vec![[3; 32]], vec![], vec![]);
+        selection(&i).map(|d| journal(&d))
+    };
+    let j = run(&|_| {}).unwrap();
+    assert_eq!((&j["restated"], &j["opens"], &j["from"]["head"]), (&json!(9), &json!(10), &json!("01".repeat(32))));
+    let no = |f: &dyn Fn(&mut Vec<Value>)| run(f).expect_err("the program should refuse this");
+    // a bill already open, or in a later stage: whoever voted on it may have had another device then
+    assert!(no(&|l| l[2] = account(state(9, 1))).contains("opened before"));
+    assert!(no(&|l| l[2] = account(state(10, 2))).contains("opened before"));
+    assert!(no(&|l| l[2] = account(state(10, 0))).contains("no stage"));
+    assert!(no(&|l| l[1]["labels"] = json!(2)).contains("breaks off"));
+    assert!(no(&|l| l[1]["labels"] = json!(0)).contains("doesn't know"));
+    assert!(no(&|l| l[1]["more"] = json!(1)).contains("isn't what the registry writes"));
+    assert!(no(&|l| l[2]["now"] = json!(8)).contains("another hour"));
+    assert!(no(&|l| l[2]["state"]["seq"] = json!(1)).contains("isn't what the registry writes"));
+    assert!(no(&|l| _ = l[2]["state"].as_object_mut().unwrap().remove("epoch")).contains("isn't what the registry writes"));
+    assert!(no(&|l| l[2]["state"]["coerce"] = json!(3)).contains("coercion mode"));
+    let pending = |tier| json!({ "tier": tier, "who": "A", "nd": "d2", "left": 5, "rt": 0, "id": false, "gd": false, "esc": false, "hb": [] });
+    assert!(no(&|l| l[2]["state"]["pending"] = pending(0)).contains("no tier"));
+    assert!(run(&|l| l[2]["state"]["pending"] = pending(2)).is_ok());
+    assert!(no(&|l| {
+        let b = l[2]["state"]["bills"][0].clone();
+        l[2]["state"]["bills"].as_array_mut().unwrap().push(b);
+    })
+    .contains("twice"));
+    // only a tick says what devices a label has, and here none has yet
+    assert!(no(&|l| _ = l[2].as_object_mut().unwrap().remove("facts")).contains("before saying what devices"));
+    // once the replay has begun, another restatement is one it can't take
+    assert!(no(&|l| l.insert(4, json!({ "k": "restate", "now": 10, "labels": 1 }))).contains("doesn't know"));
+    assert!(no(&|l| l.insert(4, account(state(10, 1)))).contains("doesn't know"));
+}
+
 /// 2,100 labels that send nothing: a tree of two shards, all padding.
 #[test]
 fn a_tree_of_more_than_one_shard() {
@@ -502,8 +648,11 @@ fn instructions_go_on_from_proof_to_proof() {
             // one from before that state belongs in the proof that left it
             let mut i = honest.clone();
             i.delegation = hist.input(s, None).delegation;
-            assert!(refused(&i).contains("before the starting state"));
-            tried += 1;
+            let parts = |i: &Input| i.delegation.as_ref().unwrap().parts.len();
+            if parts(&i) > parts(&honest) {
+                assert!(refused(&i).contains("before the starting state"));
+                tried += 1;
+            }
         }
     }
     assert!(tried >= 2, "only {tried} stages go on from instructions");

@@ -85,6 +85,11 @@ impl Set {
 pub struct Times(Vec<(Id, i64)>);
 
 impl Times {
+    pub fn of(times: impl IntoIterator<Item = (Id, i64)>) -> Self {
+        let mut x = Self::default();
+        times.into_iter().for_each(|(d, t)| x.set(d, t));
+        x
+    }
     fn get(&self, d: Id) -> i64 {
         self.0.binary_search_by_key(&d, |x| x.0).map_or(-1, |i| self.0[i].1)
     }

@@ -56,6 +56,8 @@ export type SelectionJournal = {
   /** A `standing-v1` stage's: its delegation tree, and the hash of what the record says decides its instructions. */
   delegations?: { root: string; shardBits: number; leafCount: number }; delegation?: string
   from: SelectionPoint; to: SelectionPoint
+  /** The hour of the registry's restatement (15.14), for a proof that takes its accounts from it: `from` has only the head it came to it from. */
+  restated?: number
   /** The hash of the list of published registry heads after `from.head`, up to `to.head`. */
   heads: string
 }
@@ -122,8 +124,8 @@ export type SelectionFacts = {
 /**
  * Reads a `selection` receipt's journal against the record: the stage, its beacon, its `received` root, what was counted, and that
  * the registry's log it read is the one the record's `registry` entries fix. `heads` are those entries' heads, in the record's order. `earlier` are the
- * journals of stages already checked: a proof that doesn't start at the log's start must go on from one of them, and a
- * bill's later stage from the proof of the stage before it. `held` isn't in the record: show it if it isn't 0.
+ * journals of stages already checked: a proof that doesn't start at the log's start, or at its restatement, must go on from one of them, and a
+ * bill's later stage from the proof of the stage before it. Where one starts at a restatement (`restated`), its accounts are the registry's word: say so. `held` isn't in the record: show it if it isn't 0.
  */
 export async function checkSelection(journal: Uint8Array, facts: SelectionFacts, heads: string[], earlier: SelectionJournal[]): Promise<{ journal: SelectionJournal | null; problems: string[] }> {
   let j: SelectionJournal
@@ -133,7 +135,7 @@ export async function checkSelection(journal: Uint8Array, facts: SelectionFacts,
     const hash = (h: unknown) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)
     return typeof p === 'object' && p !== null && hash(x.head) && [x.bill, x.lanes].every((h) => h === null || (hash(h) && x.accounts !== null)) && (x.accounts === null || hash(x.accounts))
   }
-  if (typeof j !== 'object' || j === null || !point(j.from) || !point(j.to) || j.to.accounts === null || j.to.bill === null || !Number.isSafeInteger(j.held) || j.held < 0) {
+  if (typeof j !== 'object' || j === null || !point(j.from) || !point(j.to) || j.to.accounts === null || j.to.bill === null || !Number.isSafeInteger(j.held) || j.held < 0 || (j.restated !== undefined && !(Number.isSafeInteger(j.restated) && j.from.accounts === null))) {
     return { journal: null, problems: ['the journal is not a selection\'s'] }
   }
   const { result, reason, valid, invalid, beacon, commitments } = facts.tally
@@ -147,7 +149,14 @@ export async function checkSelection(journal: Uint8Array, facts: SelectionFacts,
   if ((first === 0 && j.from.head !== GENESIS_HEAD) || last < first) problems.push('it read a registry log whose heads are not the record\'s')
   // where it starts
   if (j.from.accounts === null) {
-    if (j.from.head !== GENESIS_HEAD) problems.push('it starts from nothing in the middle of the registry\'s log')
+    if ((j.from.head === GENESIS_HEAD) !== (j.restated === undefined)) problems.push('it starts from nothing in the middle of the registry\'s log')
+    if (j.restated !== undefined) {
+      if (hour(facts.opensAt) < j.restated) problems.push('the stage opened before the restatement it starts at')
+      // whoever had an instruction then would be counted as if they had none
+      if (facts.standingSince !== null && hour(facts.standingSince) <= j.restated) problems.push('it starts at a restatement after the first stage that takes standing instructions')
+    }
+    // a second place to start would be a second chance to say what the accounts are
+    if (earlier.some((e) => e.from.accounts === null && e.from.head !== j.from.head)) problems.push('it starts at another place in the registry\'s log than an earlier receipt')
     if (facts.stage !== 1) problems.push('a bill\'s later stage must go on from the stage before it')
   } else {
     const before = earlier.filter((e) => e.to.accounts === j.from.accounts && e.to.lanes === j.from.lanes)
@@ -167,7 +176,7 @@ export async function checkSelection(journal: Uint8Array, facts: SelectionFacts,
     beacon, result: flood ? 'none' : 'counted', ...(flood ? {} : { csel: commitments?.csel ?? '', count: (valid ?? NaN) + (invalid ?? NaN) }),
     received: { root, shardBits, leafCount },
     ...(facts.standing && tree ? { delegations: { root: tree.root, shardBits: tree.shardBits, leafCount: tree.leafCount }, delegation: await delegationHash(facts.standing.facts) } : {}),
-    from: j.from, to: j.to, heads: await headsHash(heads.slice(first, last + 1)),
+    from: j.from, to: j.to, ...(j.restated === undefined ? {} : { restated: j.restated }), heads: await headsHash(heads.slice(first, last + 1)),
   }
   for (const k of new Set([...Object.keys(expected), ...Object.keys(j)]) as Set<keyof SelectionJournal>) {
     const [a, b] = [expected[k], j[k]]

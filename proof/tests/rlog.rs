@@ -1,6 +1,6 @@
 //! The proof's reading of the registration log, against a log its writer's code made.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use count_proof::rlog::{Chain, Entry};
+use count_proof::rlog::{Chain, Entry, Said};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -25,7 +25,7 @@ fn log() -> (Vec<Written>, Vec<Entry>) {
         .iter()
         .map(|e| match &e.plain {
             Some(p) => Entry::Committed { at: e.at, plain: b(p), sealed: Sha256::digest(b(&e.sealed)).into() },
-            None => Entry::Key { at: e.at, sealed: e.sealed.clone() },
+            None => Entry::Sealed { at: e.at, sealed: e.sealed.clone() },
         })
         .collect();
     (f.entries, entries)
@@ -45,7 +45,7 @@ fn every_entry_reaches_the_hash_its_writer_gave_it() {
     let mut c = Chain::GENESIS;
     let mut kinds = vec![];
     for (w, e) in written.iter().zip(&entries) {
-        if let Some((at, json)) = c.read(e).unwrap() {
+        if let Said::Entry(at, json) = c.read(e).unwrap() {
             let v: serde_json::Value = serde_json::from_str(json).unwrap();
             assert_eq!(v["at"], at);
             assert!(!json.ends_with(' '));
@@ -67,12 +67,12 @@ fn anything_changed_left_out_or_moved_gives_another_head() {
         let mut changed = entries.clone();
         match &mut changed[i] {
             Entry::Committed { plain, .. } => plain[40] ^= 1,
-            Entry::Key { sealed, .. } => sealed.replace_range(100..101, if &sealed[100..101] == "x" { "y" } else { "x" }),
+            Entry::Sealed { sealed, .. } => sealed.replace_range(100..101, if &sealed[100..101] == "x" { "y" } else { "x" }),
         }
         assert!(read(&changed).map_or(true, |c| c.head != head.head), "entry {} changed", i + 1);
         let mut later = entries.clone();
         match &mut later[i] {
-            Entry::Committed { at, .. } | Entry::Key { at, .. } => *at += 1,
+            Entry::Committed { at, .. } | Entry::Sealed { at, .. } => *at += 1,
         }
         assert!(read(&later).map_or(true, |c| c.head != head.head), "entry {} at another time", i + 1);
     }
@@ -88,14 +88,16 @@ fn an_entry_hashed_as_ciphertext_cannot_be_passed_over_as_a_key() {
     let old = |first: u8, len: usize| {
         let mut b = vec![7u8; len];
         b[0] = first;
-        Entry::Key { at: 1, sealed: URL_SAFE_NO_PAD.encode(b) }
+        Entry::Sealed { at: 1, sealed: URL_SAFE_NO_PAD.encode(b) }
     };
-    assert!(read(&[old(1, 1177)]).is_ok());
-    for first in [0, 2, 3, 17, 129] {
+    let said = |e: &Entry| Chain::GENESIS.clone().read(e).map(|s| s == Said::Key);
+    assert!(said(&old(1, 1177)).unwrap());
+    assert!(!said(&old(2, 1177)).unwrap(), "the first form is hashed on, and says that it wasn't read");
+    for first in [0, 3, 17, 129] {
         assert!(read(&[old(first, 1177)]).is_err(), "first byte {first}");
     }
     assert!(read(&[old(1, 1129)]).is_err(), "too short to hold a key");
-    assert!(read(&[Entry::Key { at: 1, sealed: format!("AQ\",\"x\":\"{}", "A".repeat(1600)) }]).is_err(), "not base64url");
+    assert!(read(&[Entry::Sealed { at: 1, sealed: format!("AQ\",\"x\":\"{}", "A".repeat(1600)) }]).is_err(), "not base64url");
 }
 
 #[test]

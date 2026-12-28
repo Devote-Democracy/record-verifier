@@ -15,6 +15,13 @@ pub mod selection;
 pub mod standing;
 pub mod xof;
 
+// the tests' made-up registries, which the crate's own tests share, name it from outside
+#[cfg(test)]
+extern crate self as count_proof;
+#[cfg(test)]
+#[path = "../tests/common/selection.rs"]
+mod vectors;
+
 use sha2::{Digest, Sha256};
 
 pub type Result<T> = core::result::Result<T, String>;

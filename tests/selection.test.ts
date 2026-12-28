@@ -37,11 +37,12 @@ function world(n: number) {
     (await checkSelection(journalBytes({ ...parsed(s), ...over }), { ...factsOf(s), ...facts }, hs, earlier)).problems.join('; ')
   return { stages, journals, heads, factsOf, parsed, seen, check, bytes: (s: Stage) => new TextEncoder().encode(journals[s.manifest]!) }
 }
-const [plain, mixed, all] = Object.keys(written).map((n) => world(Number(n))) as [ReturnType<typeof world>, ReturnType<typeof world>, ReturnType<typeof world>]
+type World = ReturnType<typeof world>
+const [plain, mixed, all, switched] = Object.keys(written).map((n) => world(Number(n))) as [World, World, World, World]
 
 test('every stage\'s journal checks, each going on from the ones before', async () => {
   const all_: SelectionJournal[] = []
-  for (const w of [plain, mixed, all]) {
+  for (const w of [plain, mixed, all, switched]) {
     const seen: SelectionJournal[] = []
     for (const s of w.stages) {
       const r = await checkSelection(w.bytes(s), w.factsOf(s), w.heads, seen)
@@ -111,4 +112,29 @@ test('what decides the instructions, and that they were read, is held to the rec
   const next = stages.find((x) => parsed(x).from.lanes !== null)!
   assert.match(await check(next, { from: { ...parsed(next).from, lanes: null } }), /no earlier receipt/)
   assert.match(await check(next, { from: { ...parsed(next).from, lanes: 'ab'.repeat(32) } }, {}, heads, seen), /no earlier receipt/)
+})
+
+test('a proof may start at the registry\'s restatement, once it has one, for stages that open after it', async () => {
+  const { stages, parsed, check, heads } = switched
+  const first = stages.find((s) => parsed(s).restated !== undefined)!
+  const { from, restated } = parsed(first)
+  assert.ok(from.accounts === null && from.head !== '0'.repeat(64) && restated! < first.opens)
+  assert.equal(await check(first), '')
+  assert.ok(stages.some((s) => parsed(s).from.accounts !== null && parsed(s).restated === undefined), 'others go on from it')
+  // what it says of the restatement is read, not passed over
+  assert.match(await check(first, { restated: undefined }), /from nothing/)
+  assert.match(await check(first, { from: { ...from, head: '0'.repeat(64) } }), /from nothing/)
+  assert.match(await check(first, { from: { ...from, head: 'ab'.repeat(32) } }), /heads are not the record's/)
+  assert.match(await check(first, { restated: first.opens + 1 }), /opened before the restatement/)
+  assert.equal(await check(first, { restated: first.opens }), '')
+  for (const wrong of [1.5, '46', null]) assert.match(await check(first, { restated: wrong as number }), /not a selection's/)
+  const next = stages.find((s) => parsed(s).from.accounts !== null)!
+  assert.match(await check(next, { restated }), /not a selection's/)
+  // instructions from before it would be lost
+  assert.match(await check(first, {}, { standingSince: iso(restated!) }), /standing instructions/)
+  assert.doesNotMatch(await check(first, {}, { standingSince: iso(restated! + 1) }), /restatement/)
+  // one place to start for the whole record
+  const elsewhere = [{ ...parsed(first), from: { ...from, head: heads[0]! } }]
+  assert.match(await check(first, {}, {}, heads, elsewhere), /another place/)
+  assert.match(await check(first, {}, {}, heads, [{ ...parsed(first), from: { ...from, head: '0'.repeat(64) } }]), /another place/)
 })

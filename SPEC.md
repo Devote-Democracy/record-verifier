@@ -1,12 +1,12 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 22**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 23**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
 draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
 draft 15 adds the registry's anchored heads (section 19); draft 16 approved app builds (section 20); draft 17 the machine list on
-Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14); draft 21 what a hostile half may not do (14.3, 15.5, 15.9); draft 22 what the `selection` receipt states (15.12), and padding leaves it can check (14.3).
+Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14); draft 21 what a hostile half may not do (14.3, 15.5, 15.9); draft 22 what the `selection` receipt states (15.12), and padding leaves it can check (14.3); draft 23 the registry's restatement, where a proof can start (15.14).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -945,7 +945,7 @@ it has.
   "received": { "root": <hex>, "shardBits": <n>, "leafCount": <n> },
   "delegations"?: { "root": <hex>, "shardBits": <n>, "leafCount": <n> }, "delegation"?: <H("proof-delegation", ...)>,
   "from": { "accounts": <hex> | null, "bill": <hex> | null, "lanes": <hex> | null, "head": <hex> },
-  "to": { "accounts": <hex>, "bill": <hex>, "lanes": <hex> | null, "head": <hex> },
+  "to": { "accounts": <hex>, "bill": <hex>, "lanes": <hex> | null, "head": <hex> }, "restated"?: <hour>,
   "heads": <H("proof-heads", [<hex>, ...])> }
 ```
 The program replays the registry's log (15.14) from a starting state to the tick that closes the stage, by the account rules, with the stage's
@@ -967,9 +967,16 @@ Its members:
 - **The log is the published one.** `heads` is over the list of the record's `registry` heads (section 19) that the program passed after `from.head`, in order, the
   last being `to.head`. The checker computes it from the record. `to.head` is a head at or after the stage's close. Entries after the
   closing tick are only hashed on to it.
-- **Where it starts.** `from` is all `null`, with 64 zeros for `head`, for a proof that starts at the log's first entry. Otherwise `from.accounts` MUST be the
+- **Where it starts.** `from` is all `null`, with 64 zeros for `head`, for a proof that starts at the log's first entry. A proof that starts at the log's
+  restatement (15.14) also has no accounts, bill or lanes in `from`, and `from.head` is the last of the record's `registry` heads before it. Otherwise `from.accounts` MUST be the
   `to.accounts` of another stage's receipt that checks. For a bill's first stage `from.bill` is `null`. For any later stage `from` MUST be the state that the receipt of
   the bill's stage before it left, `bill` included. So a stage's receipt is only as good as the ones it goes on from, and a checker reads those too.
+- **`restated`** is there for a proof that starts at a restatement, and only for one: the hour of it. Such a proof takes the accounts as the registry wrote them there. That
+  they are the ones its earlier entries made is **not** proven: it is the word of the registry's attested code, and of A's, which stops at any difference from its own copy. A checker
+  shows it. It MUST refuse the receipt:
+  - if the stage isn't its bill's first, or opened before `restated`;
+  - if the record's first `standing-v1` stage opened at or before `restated`: instructions from before it aren't in the accounts;
+  - if an earlier receipt without `from.accounts` has another `from.head`. All proofs of a record start at one place.
 - `accounts` is the hash of every account as the closing tick leaves it, without anything a ballot wrote, and of the place in the log; `bill` is the hash of the bill's carried
   ballots, bound to `accounts`. All are salted, so none confirms a guess. What the bytes under them are is the program's own business: a checker
   only compares hashes.
@@ -1060,7 +1067,27 @@ X-Wing key, and `hash = SHA-256("devote/vote-registry/log/v1" || 0x00 || JCS({ a
 - One entry an hour covers every account. It names an account's devices only when they changed since the hour before.
 
 Logs written before this form have entries hashed as ciphertext (first byte `0x02`). They stay readable to A, and a proof can't cover
-them. `proof/src/rlog.rs` reads the committed form; `tests/vectors/rlog-v2.json` is a log the registry's own code wrote.
+them.
+
+**The restatement.** A log that began in the older form gives a proof nowhere to start. So right behind the first `tick` it writes in the committed
+form, the registry writes every account once:
+```
+{ "k": "restate", "at", "now": <hour>, "labels": <n> }
+{ "k": "account", "at", "now": <hour>, "label", "state": { ... }, "facts"?: { "oldKeyPC", "personDevs" } }     n times
+```
+- `now` is the hour after that tick's. `state` is the account by the rules, with everything the registry has of it and nothing that a ballot or an instruction wrote, which the
+  registry never sees. `facts` are its devices as the last tick had them, or absent if no tick has had it yet.
+- Nothing comes between these entries but key entries.
+- **A MUST** compare each account with its own copy, which it made from the whole log, take nothing from it, and stop on any difference, a wrong
+  number of accounts, or an entry in between.
+- **A proof** that starts here only hashes the entries before the restatement on to it, whatever form they have, and takes the accounts from it. It
+  MUST refuse a bill that is already open there, or in a later stage: the accounts say which device votes now, and not which ones voted before. So a bill
+  open at the restatement is never proven, in any of its stages. A ballot that arrived before the restatement for a bill that opens after it
+  counts by the accounts in it, and only from the voting device they name; A does the same.
+- A log MUST NOT be restated once a `standing-v1` stage takes instructions, since they aren't in the accounts.
+- A log that is in the committed form from its first entry needs none, and has none.
+
+`proof/src/rlog.rs` reads the committed form; `tests/vectors/rlog-v2.json` is a log the registry's own code wrote.
 
 ## 16. The hidden cutoff (`hidden-cutoff-v1`)
 
@@ -1551,6 +1578,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 23 (2026-12-28):** the registry's restatement (15.14): every account written once when its log takes the committed form, so a `selection`
+  proof can start there; `restated` in its journal, and what a checker refuses (15.12). No entry on the record changes, and no stage has published a receipt.
 - **Draft 22 (2026-12-28):** the `selection` receipt (15.12): what it states, where it starts, and when a ballot is applied, including one that arrives before the
   registry's log has opened its stage. Its part for standing delegation, and what decides a stage with some stages of a bill under `standing-v1` and
   some not (17.4, 17.8). Padding leaves come from secret seeds (14.3). No entry on the record changes, and no stage has published a receipt.

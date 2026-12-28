@@ -1,5 +1,6 @@
 //! The registration log as a proof reads it (SPEC.md 15.14): each entry opened against the hash chain by its commitment, with no
-//! decryption. An entry in the log's first form (hashed as ciphertext) can't be read here, so a proof can't cover one.
+//! decryption. An entry in the log's first form (hashed as ciphertext) can only be hashed on, so a proof covers none of them: it may
+//! pass them on the way to a restatement, and nowhere else.
 
 use crate::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -21,9 +22,19 @@ pub enum Entry {
         /// SHA-256 of the sealed bytes, which a proof never opens.
         sealed: [u8; 32],
     },
-    /// A new log key, wrapped to the aggregator. It says nothing about any account, so a replay passes over it; its own first byte,
-    /// under the chain, says that it is one.
-    Key { at: u64, sealed: String },
+    /// An entry hashed as its ciphertext: a log key, or anything at all in the log's first form. Its own first byte, under the chain,
+    /// says which.
+    Sealed { at: u64, sealed: String },
+}
+/// What an entry says to a proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Said<'a> {
+    /// A new log key, wrapped to the aggregator. It says nothing about any account, so a replay passes over it.
+    Key,
+    /// An entry in the log's first form: it may say anything.
+    Unread,
+    /// Its time and its JSON. The JSON repeats the time as `at`: whoever parses it checks that the two agree.
+    Entry(u64, &'a str),
 }
 
 /// The log read so far.
@@ -37,9 +48,8 @@ pub struct Chain {
 impl Chain {
     pub const GENESIS: Chain = Chain { seq: 0, head: [0; 32], at: 0 };
 
-    /// Reads the next entry. Returns its time and its JSON, or None for a key entry. The JSON repeats the time as `at`: whoever
-    /// parses it checks that the two agree.
-    pub fn read<'a>(&mut self, e: &'a Entry) -> Result<Option<(u64, &'a str)>> {
+    /// Reads the next entry.
+    pub fn read<'a>(&mut self, e: &'a Entry) -> Result<Said<'a>> {
         let seq = self.seq + 1;
         let (at, hash, said) = match e {
             Entry::Committed { at, plain, sealed } => {
@@ -50,19 +60,20 @@ impl Chain {
                 (
                     *at,
                     hash(b"devote/vote-registry/log/v2\0", &[&seq.to_be_bytes(), &at.to_be_bytes(), &self.head, &commit, sealed]),
-                    Some((*at, said)),
+                    Said::Entry(*at, said),
                 )
             }
-            Entry::Key { at, sealed } => {
+            Entry::Sealed { at, sealed } => {
                 let b = sealed.as_bytes();
-                ensure(b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')), "a key entry isn't base64url")?;
-                // the first byte is 0x01: six zero bits, then 01 and four bits of the key id
-                ensure(
-                    b.len() > KEY_MIN && b[0] == b'A' && matches!(b[1], b'Q'..=b'Z' | b'a'..=b'f'),
-                    "an entry in the log's first form isn't a key entry",
-                )?;
+                ensure(b.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_')), "a sealed entry isn't base64url")?;
+                // the first byte: six zero bits, then 01 (a key) or 10 (the first form), and four bits of the key id
+                let said = match b {
+                    [b'A', b'Q'..=b'Z' | b'a'..=b'f', ..] if b.len() > KEY_MIN => Said::Key,
+                    [b'A', b'g'..=b'v', ..] => Said::Unread,
+                    _ => return Err("a sealed entry is neither a key nor in the log's first form".into()),
+                };
                 let body = format!("{{\"at\":{at},\"prev\":\"{}\",\"sealed\":\"{sealed}\",\"seq\":{seq}}}", crate::hex(&self.head));
-                (*at, hash(b"devote/vote-registry/log/v1\0", &[body.as_bytes()]), None)
+                (*at, hash(b"devote/vote-registry/log/v1\0", &[body.as_bytes()]), said)
             }
         };
         ensure(at >= self.at, "the log runs backwards in time")?;

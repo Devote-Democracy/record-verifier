@@ -16,7 +16,11 @@ fn the_program_commits_the_same_journals() {
     let one = hist.input(first, None);
     let done = selection(&one).unwrap();
     let two = hist.input(second, Some((first.closed, &done)));
-    for (name, i) in [("first", &one), ("second", &two)] {
+    // and one from a log whose first entries it can't read
+    let hist = &f.histories[19];
+    let three = hist.input(hist.stages.iter().find(|s| s.stage == 1 && s.standing.is_some()).unwrap(), None);
+    assert!(three.restated.is_some());
+    for (name, i) in [("first", &one), ("second", &two), ("restated", &three)] {
         let (journal, steps) = program.run(&postcard::to_stdvec(i).unwrap()).unwrap();
         let sets = i.delegation.as_ref().map_or(0, |d| d.sets.len());
         println!("{name}: {} entries, {} ballots, {sets} sets of parts, {steps} steps", i.log.len(), i.ballots.len());

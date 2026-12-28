@@ -3,8 +3,8 @@
 //! proof: the journal has only what the record publishes, and hashes of the state the next proof starts from.
 
 use crate::json::{n, obj, s, Json};
-use crate::rlog::{Chain, Entry};
-use crate::rules::{Account, Clock, Env, Event, Id, Outcome, Set, Settings, Via, Who, NONE, OWN};
+use crate::rlog::{self, Chain, Entry};
+use crate::rules::{Account, Bill, Clock, Env, Event, Id, Outcome, Pending, Queued, Set, Settings, Times, Via, Who, NONE, OWN};
 use crate::standing::{Lane, Lanes, Part, Placed, Public, SignedSet};
 use crate::{b64u, domain, ensure, hash, hex, Result};
 use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
@@ -52,9 +52,11 @@ pub struct Input {
     pub beacon: [u8; 32],
     /// Keeps the hash of the state from confirming a guess at it.
     pub salt: [u8; 32],
-    /// The accounts to start from, as an earlier proof left them; empty at the log's start.
+    /// The accounts to start from, as an earlier proof left them; empty at the log's start and before a restatement.
     #[serde(with = "serde_bytes")]
     pub accounts: Vec<u8>,
+    /// To start at the log's restatement (15.14): the published head to come to it from, by its place and its hash.
+    pub restated: Option<(u64, [u8; 32])>,
     /// The bill's carried ballots, as the proof of its last stage left them; empty for its first.
     #[serde(with = "serde_bytes")]
     pub carried: Vec<u8>,
@@ -148,6 +150,12 @@ impl Label {
     }
     fn ids(&mut self, names: &[Cow<str>]) -> Set {
         Set::of(names.iter().map(|x| self.id(x)))
+    }
+    fn queued(&mut self, q: &WireQueued) -> Queued {
+        Queued { who: self.id(&q.who), left: q.left }
+    }
+    fn times(&mut self, times: &BTreeMap<Cow<str>, i64>) -> Times {
+        Times::of(times.iter().map(|(d, t)| (self.id(d), *t)))
     }
     fn who(&mut self, w: &WireWho) -> Who {
         Who {
@@ -266,7 +274,7 @@ struct WireClock {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Facts<'a> {
+struct WireFacts<'a> {
     #[serde(rename = "oldKeyPC")]
     old_key_pc: bool,
     #[serde(borrow)]
@@ -300,7 +308,200 @@ struct Said<'a> {
     event: Option<WireEvent<'a>>,
     down: Option<bool>,
     #[serde(borrow)]
-    facts: Option<BTreeMap<Cow<'a, str>, Facts<'a>>>,
+    facts: Option<BTreeMap<Cow<'a, str>, WireFacts<'a>>>,
+}
+/// The entry a restatement starts with. The accounts come right behind it, one entry each.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Restate<'a> {
+    #[serde(borrow, rename = "k")]
+    _k: Cow<'a, str>,
+    #[serde(rename = "at")]
+    _at: u64,
+    now: i64,
+    labels: usize,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Restated<'a> {
+    #[serde(borrow, rename = "k")]
+    _k: Cow<'a, str>,
+    #[serde(rename = "at")]
+    _at: u64,
+    now: i64,
+    #[serde(borrow)]
+    label: Cow<'a, str>,
+    #[serde(borrow)]
+    state: WireAccount<'a>,
+    #[serde(borrow)]
+    facts: Option<WireFacts<'a>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireQueued<'a> {
+    #[serde(borrow)]
+    who: Cow<'a, str>,
+    left: i64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WirePending<'a> {
+    tier: u8,
+    #[serde(borrow)]
+    who: Cow<'a, str>,
+    #[serde(borrow)]
+    nd: Cow<'a, str>,
+    left: i64,
+    rt: i64,
+    id: bool,
+    gd: bool,
+    esc: bool,
+    #[serde(borrow)]
+    hb: Vec<Cow<'a, str>>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireBill<'a> {
+    #[serde(borrow)]
+    id: Cow<'a, str>,
+    start: i64,
+    len: i64,
+    ex: i64,
+    stage: usize,
+    later: Vec<Later>,
+    more: bool,
+    waiting: bool,
+    rb: i64,
+    nores: bool,
+    killed: bool,
+    tko: bool,
+    #[serde(borrow)]
+    qkill: WireQueued<'a>,
+    qkb: bool,
+    #[serde(borrow)]
+    snap: Vec<Cow<'a, str>>,
+    hold: bool,
+}
+/// An account as the registry has it: everything but what a ballot or an instruction wrote.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct WireAccount<'a> {
+    #[serde(borrow)]
+    vd: Cow<'a, str>,
+    epoch: i64,
+    self_susp: bool,
+    #[serde(borrow)]
+    pending: Option<WirePending<'a>>,
+    rec90: i64,
+    #[serde(borrow)]
+    acct: Cow<'a, str>,
+    a_gone: bool,
+    #[serde(borrow)]
+    close_q: WireQueued<'a>,
+    close_due: bool,
+    #[serde(borrow)]
+    trusted: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    approved: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    unbl: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    rem: Vec<Cow<'a, str>>,
+    rem_left: i64,
+    #[serde(borrow)]
+    kept: Vec<Cow<'a, str>>,
+    coerce: u8,
+    #[serde(borrow)]
+    hrel: Cow<'a, str>,
+    hblk: bool,
+    #[serde(rename = "hrT")]
+    hr_t: i64,
+    #[serde(borrow)]
+    apk: Vec<Cow<'a, str>>,
+    #[serde(borrow)]
+    apt: BTreeMap<Cow<'a, str>, i64>,
+    #[serde(borrow)]
+    pt: BTreeMap<Cow<'a, str>, i64>,
+    r9t: i64,
+    ct: i64,
+    cdue: i64,
+    #[serde(borrow)]
+    bills: Vec<WireBill<'a>>,
+}
+impl WireAccount<'_> {
+    fn read(&self, l: &mut Label, bills: &mut Vec<String>) -> Result<Account> {
+        let pending = match &self.pending {
+            None => Pending::default(),
+            Some(p) => {
+                ensure((1..=3).contains(&p.tier), "a restated recovery of no tier")?;
+                Pending {
+                    tier: p.tier,
+                    who: l.id(&p.who),
+                    nd: l.id(&p.nd),
+                    left: p.left,
+                    rt: p.rt,
+                    id: p.id,
+                    gd: p.gd,
+                    esc: p.esc,
+                    hb: p.hb.iter().map(|b| place(bills, b) as Id + 1).collect(),
+                }
+            }
+        };
+        ensure(self.coerce <= 2, "a restated account in no coercion mode")?;
+        let mut a = Account {
+            epoch: self.epoch,
+            suspended: self.self_susp,
+            pending,
+            rec90: self.rec90,
+            acct: l.id(&self.acct),
+            gone: self.a_gone,
+            close_q: l.queued(&self.close_q),
+            close_due: self.close_due,
+            trusted: l.ids(&self.trusted),
+            approved: l.ids(&self.approved),
+            unbl: l.ids(&self.unbl),
+            rem: l.ids(&self.rem),
+            rem_left: self.rem_left,
+            kept: l.ids(&self.kept),
+            coerce: self.coerce,
+            hrel: l.id(&self.hrel),
+            hblk: self.hblk,
+            hr_t: self.hr_t,
+            apk: l.ids(&self.apk),
+            apt: l.times(&self.apt),
+            pt: l.times(&self.pt),
+            r9t: self.r9t,
+            ct: self.ct,
+            cdue: self.cdue,
+            ..Account::new(l.id(&self.vd))
+        };
+        for b in &self.bills {
+            let id = place(bills, &b.id) as Id + 1;
+            ensure(b.stage >= 1 && a.bill(id).is_none(), "a restated bill in no stage, or twice")?;
+            a.bills.push(Bill {
+                id,
+                start: b.start,
+                len: b.len,
+                ex: b.ex,
+                stage: b.stage,
+                later: pairs(&b.later),
+                more: b.more,
+                waiting: b.waiting,
+                rb: b.rb,
+                nores: b.nores,
+                killed: b.killed,
+                outranks: b.tko,
+                qkill: l.queued(&b.qkill),
+                qkb: b.qkb,
+                snap: l.ids(&b.snap),
+                hold: b.hold,
+                cc: NONE,
+                cct: -1,
+                ..Bill::default()
+            });
+        }
+        Ok(a)
+    }
 }
 
 fn need<T>(x: Option<T>, what: &str) -> Result<T> {
@@ -394,8 +595,20 @@ enum Arrival {
     Ballot(usize),
     Part(usize),
 }
+/// How far a proof that starts at a restatement has come.
+#[derive(Clone, Copy, PartialEq)]
+enum Start {
+    /// Before it: the entries only lead up to it.
+    Before,
+    /// This many accounts are still to come.
+    Accounts(usize),
+    Done,
+}
 struct Replay<'a> {
     input: &'a Input,
+    begun: Start,
+    /// The registry's hour in the restatement it started at.
+    restated: Option<i64>,
     cfg: Settings,
     st: State,
     by_name: BTreeMap<String, usize>,
@@ -438,6 +651,38 @@ impl Replay<'_> {
             }
             b.dts[b.stage - 1] = cut;
         }
+    }
+
+    /// Reads towards the restatement and through it.
+    fn begin(&mut self, kind: &str, at: u64, json: &str) -> Result<()> {
+        match (self.begun, kind) {
+            (Start::Before, "restate") => {
+                let e: Restate = parse(json)?;
+                // what an instruction from before did to its account isn't in the accounts, and nobody would see it left out
+                let early = self.input.delegation.as_ref().and_then(|d| d.parts.first());
+                ensure(early.is_none_or(|p| p.at >= at), "an instruction from before the restatement")?;
+                self.st.now = e.now;
+                self.restated = Some(e.now);
+                self.begun = if e.labels == 0 { Start::Done } else { Start::Accounts(e.labels) };
+            }
+            (Start::Before, _) => {}
+            (Start::Accounts(left), "account") => {
+                let e: Restated = parse(json)?;
+                ensure(e.now == self.st.now, "an account restated in another hour")?;
+                ensure(!self.by_name.contains_key(&*e.label), "an account restated twice")?;
+                let mut l = Label { name: e.label.to_string(), names: vec![], voting: Set::default(), facts: None, account: Account::new(NONE) };
+                l.account = e.state.read(&mut l, &mut self.st.bills)?;
+                l.facts = e.facts.map(|f| (f.old_key_pc, l.ids(&f.person_devs)));
+                // the devices that voted before this one aren't known, so a bill that some may have voted on can't be proven
+                ensure(l.account.bill(self.bill).is_none_or(|b| b.stage == 1 && b.start > e.now), "the bill opened before the restatement")?;
+                l.note_voting();
+                self.by_name.insert(l.name.clone(), self.st.labels.len());
+                self.st.labels.push(l);
+                self.begun = if left == 1 { Start::Done } else { Start::Accounts(left - 1) };
+            }
+            _ => return Err("the restatement breaks off".into()),
+        }
+        Ok(())
     }
 
     fn apply(&mut self, kind: &str, json: &str) -> Result<()> {
@@ -720,17 +965,22 @@ pub fn selection(input: &Input) -> Result<Done> {
     for e in &input.log {
         let said = chain.read(e)?;
         if saved.is_none() {
-            if let Some((at, json)) = said {
-                while next < arrivals.len() && arrivals[next].0 < at {
-                    r.arrive(arrivals[next].1)?;
-                    next += 1;
-                }
+            ensure(said != rlog::Said::Unread || r.begun == Start::Before, "an entry in the log's first form, which a proof can't read")?;
+            if let rlog::Said::Entry(at, json) = said {
                 let k: Kind = parse(json)?;
                 ensure(k.at == at, "an entry's time isn't the one it is chained under")?;
-                r.apply(&k.k, json)?;
-                r.only_where_standing();
-                for i in core::mem::take(&mut r.early) {
-                    r.ballot(i)?;
+                if r.begun != Start::Done {
+                    r.begin(&k.k, at, json)?;
+                } else {
+                    while next < arrivals.len() && arrivals[next].0 < at {
+                        r.arrive(arrivals[next].1)?;
+                        next += 1;
+                    }
+                    r.apply(&k.k, json)?;
+                    r.only_where_standing();
+                    for i in core::mem::take(&mut r.early) {
+                        r.ballot(i)?;
+                    }
                 }
             }
         }
@@ -775,6 +1025,9 @@ pub fn selection(input: &Input) -> Result<Done> {
         ("to", point(&accounts, &carried, &lanes, hex(&last_head))),
         ("heads", s(hex(&hash("proof-heads", &[&Json::Arr(heads).bytes()])))),
     ];
+    if let Some(hour) = r.restated {
+        journal.push(("restated", Json::Num(hour.try_into().map_err(|_| "a restatement before 1970")?)));
+    }
     let standing = input.delegation.as_ref().and_then(|d| d.stage.as_ref());
     if let (Some(x), Some(lanes)) = (standing, &r.lanes) {
         let mut chains: Vec<_> =
@@ -831,6 +1084,11 @@ fn start(input: &Input) -> Result<Replay<'_>> {
         postcard::from_bytes(&input.accounts).map_err(|_| read)?
     };
     st.salt = input.salt;
+    if let Some((seq, head)) = input.restated {
+        ensure(input.accounts.is_empty(), "accounts from an earlier proof and from a restatement")?;
+        st.chain = Chain { seq, head, at: 0 };
+        st.published = head;
+    }
     let known = st.bills.iter().any(|b| *b == input.bill);
     ensure(known != input.carried.is_empty(), "a bill's first stage starts without carried ballots, and every other with them")?;
     let bill = place(&mut st.bills, &input.bill) as Id + 1;
@@ -885,6 +1143,8 @@ fn start(input: &Input) -> Result<Replay<'_>> {
     let by_name = st.labels.iter().enumerate().map(|(i, l)| (l.name.clone(), i)).collect();
     let mut r = Replay {
         input,
+        begun: if input.restated.is_some() { Start::Before } else { Start::Done },
+        restated: None,
         cfg: Settings { deleg: lanes.is_some(), ..Settings::HOURS },
         st,
         by_name,
@@ -988,4 +1248,75 @@ fn received(
         })
         .collect();
     Ok((tree(&tops), bits, count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vectors as common;
+
+    /// The accounts in a restatement are the ones that everything before it in the log made, member by member.
+    #[test]
+    fn a_restatement_is_what_the_log_before_it_adds_up_to() {
+        let f = common::file();
+        let log = common::entries(&f.restatements);
+        let hist = &f.histories[0];
+        let mut input = hist.input(&hist.stages[0], None);
+        (input.delegation, input.ballots) = (None, vec![]);
+        let read = |e| match Chain::GENESIS.clone().read(e) {
+            Ok(rlog::Said::Entry(at, json)) => Some((at, json, parse::<Kind>(json).unwrap().k.into_owned())),
+            _ => None,
+        };
+        let said: Vec<_> = log.iter().filter_map(read).collect();
+        let markers: Vec<usize> = (0..said.len()).filter(|i| said[*i].2 == "restate").collect();
+        let mut seen = [0; 12];
+        for m in &markers {
+            let mut b = start(&input).unwrap();
+            b.begun = Start::Before;
+            let mut rest = said[*m..].iter();
+            while b.begun != Start::Done {
+                let (at, json, k) = rest.next().unwrap();
+                // whether the made-up bill had opened is beside the point here
+                b.bill = 0;
+                b.begin(k, *at, json).unwrap();
+            }
+            // the replay gives names the same ids if it finds them there
+            let mut a = start(&input).unwrap();
+            a.bill = 0;
+            (a.st.bills, a.st.labels, a.by_name) = (b.st.bills.clone(), b.st.labels.clone(), b.by_name.clone());
+            for l in &mut a.st.labels {
+                (l.account, l.facts) = (Account::new(NONE), Some((false, Set::default())));
+            }
+            for (_, json, k) in said[..*m].iter().filter(|x| x.2 != "restate" && x.2 != "account") {
+                a.apply(k, json).unwrap();
+            }
+            assert_eq!((a.st.now, a.st.labels.len()), (b.st.now, b.st.labels.len()));
+            for (x, y) in a.st.labels.iter_mut().zip(&b.st.labels) {
+                x.account.forget_ballots();
+                // the bills a final window holds are a set, in the order it was made
+                x.account.pending.hb.sort_unstable();
+                let mut y = y.clone();
+                y.account.pending.hb.sort_unstable();
+                assert_eq!(x.account, y.account, "{} at entry {m}", x.name);
+                assert!(y.facts.is_none() || x.facts == y.facts);
+                let y = &y.account;
+                let is = [
+                    y.pending.tier > 0,
+                    !y.pending.hb.is_empty(),
+                    y.suspended,
+                    y.gone || y.close_q.left > 0,
+                    !y.trusted.is_empty(),
+                    !y.approved.is_empty(),
+                    !y.unbl.is_empty(),
+                    !y.rem.is_empty(),
+                    !y.kept.is_empty(),
+                    y.coerce > 0,
+                    y.bills.iter().any(|b| b.killed),
+                    y.bills.iter().any(|b| b.qkill.left > 0),
+                ];
+                seen.iter_mut().zip(is).for_each(|(n, is)| *n += u32::from(is));
+            }
+        }
+        assert!(markers.len() >= 20 && seen.iter().all(|n| *n > 0), "a state no restatement here has: {seen:?}");
+    }
 }

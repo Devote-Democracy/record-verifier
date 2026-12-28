@@ -38,7 +38,8 @@ seconds for 262,144 steps. **An `aggregation` input holds one aggregator's share
 
 **`selection`**, measured 2026-12-28: about 210,000 steps for a ballot or an instruction, nearly all of it the signature; 50,000 for a label; 470 for a label in an hour the stage
 or the log runs; 16,000 for an hour. So 1,000 labels over two weeks with 500 ballots is about 310 million, a quarter of what `aggregation` takes for the same ballots.
-`cargo run --release --example cost_selection <labels> <hours> <ballots> <file>` writes an input to measure. **A `selection` input ties ballots to labels and devices**,
+A proof that starts at the log's restatement reads every account there once, which adds about 40,000 for a label with one bill, and 17,000 for each bill more.
+`cargo run --release --example cost_selection <labels> <hours> <ballots> <file> [<bills>]` writes an input to measure, starting at a restatement if `bills` is given. **A `selection` input ties ballots to labels and devices**,
 so it is proved only where A may run.
 
 To measure a plan: `cargo run --release --example cost <plan.json> <tally scheme> <ballots> <dir>` writes both inputs, and

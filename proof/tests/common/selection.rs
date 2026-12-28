@@ -110,9 +110,19 @@ pub struct Signed {
     key: String,
     sig: String,
 }
+/// Where the registry's log takes its committed form.
+#[derive(Deserialize, Clone, Copy)]
+pub struct Restated {
+    /// The last published entry before the restatement.
+    pub head: u64,
+    /// The restatement's first entry.
+    pub at: u64,
+    pub hour: u64,
+}
 #[derive(Deserialize)]
 pub struct History {
     pub log: Vec<Row>,
+    pub restated: Option<Restated>,
     pub published: Vec<Head>,
     pub stages: Vec<Stage>,
     #[serde(default)]
@@ -129,6 +139,8 @@ pub struct Padding {
 #[derive(Deserialize)]
 pub struct File {
     pub histories: Vec<History>,
+    /// A log that restates its accounts again and again.
+    pub restatements: Vec<Row>,
     pub padding: Padding,
 }
 
@@ -152,6 +164,14 @@ pub fn file() -> File {
 
 fn leaves(chains: &[Chain]) -> Vec<Leaf> {
     chains.iter().map(|x| Leaf { label: x.label.clone(), chain_key: h(&x.chain_key), sealed: b(&x.sealed) }).collect()
+}
+
+pub fn entries(rows: &[Row]) -> Vec<Entry> {
+    let row = |r: &Row| match &r.plain {
+        Some(p) => Entry::Committed { at: r.at, plain: b(p), sealed: h(&r.sealed) },
+        None => Entry::Sealed { at: r.at, sealed: r.sealed.clone() },
+    };
+    rows.iter().map(row).collect()
 }
 
 impl History {
@@ -197,19 +217,20 @@ impl History {
         Some(d)
     }
     pub fn entries(&self, from: u64, to: u64) -> Vec<Entry> {
-        let row = |r: &Row| match &r.plain {
-            Some(p) => Entry::Committed { at: r.at, plain: b(p), sealed: h(&r.sealed) },
-            None => Entry::Key { at: r.at, sealed: r.sealed.clone() },
-        };
-        self.log[from as usize..to as usize].iter().map(row).collect()
+        entries(&self.log[from as usize..to as usize])
+    }
+    /// The hash of a published entry, or the log's start.
+    pub fn head(&self, seq: u64) -> [u8; 32] {
+        self.published.iter().find(|p| p.seq == seq).map_or([0; 32], |p| h(&p.head))
     }
     /// The first published head at or after an entry.
     pub fn head_after(&self, seq: u64) -> u64 {
         self.published.iter().find(|p| p.seq >= seq).unwrap().seq
     }
-    /// The stage's input, from the state another proof left at entry `from.0`, or from the log's start.
+    /// The stage's input, from the state another proof left at entry `from.0`, or from the log's start: its restatement, if it has one.
     pub fn input(&self, s: &Stage, from: Option<(u64, &Done)>) -> Input {
-        let after = from.map_or(0, |f| f.0);
+        let restated = self.restated.filter(|_| from.is_none()).map(|r| r.head);
+        let after = from.map_or(restated.unwrap_or(0), |f| f.0);
         let to = self.head_after(s.closed);
         Input {
             manifest: s.manifest,
@@ -217,6 +238,7 @@ impl History {
             beacon: h(&s.beacon),
             salt: [s.manifest as u8; 32],
             accounts: from.map_or(vec![], |f| f.1.accounts.clone()),
+            restated: restated.map(|seq| (seq, self.head(seq))),
             carried: from.filter(|_| s.stage > 1).map_or(vec![], |f| f.1.carried.clone()),
             log: self.entries(after, to),
             published: self.published.iter().map(|p| p.seq).filter(|p| *p > after && *p <= to).collect(),
@@ -228,7 +250,7 @@ impl History {
             leaves: leaves(&s.leaves),
             padding: s.padding.iter().map(|x| h(x)).collect(),
             lanes: from.map_or(vec![], |f| f.1.lanes.clone()),
-            delegation: self.delegation(s, if after == 0 { 0 } else { self.log[after as usize - 1].at }),
+            delegation: self.delegation(s, if from.is_none() { 0 } else { self.log[after as usize - 1].at }),
         }
     }
 }
