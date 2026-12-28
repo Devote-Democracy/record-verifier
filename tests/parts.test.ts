@@ -122,3 +122,14 @@ test('an ordinary ballot at a delegation stage is version 2; version 1 is malfor
   assert.equal((await arriveA(plan, M, padHalf(plan, toHalfA2(a)))).kind, 'drop', 'version 2 at a version 1 stage')
   assert.equal((await arriveA2(plan, pk, M, padHalf(plan, { ...toHalfA2(a), seq: 5 }))).kind, 'drop', 'signed as 15.9')
 })
+
+test('a rule that is not one is malformed, not an error: numbers for topics, a date that does not exist', async () => {
+  const { checkRule } = await import('../src/deleg.ts')
+  const topic = { follow: rule.follow, policy: 'topic' as const, topicOrder: ['14'] }
+  assert.deepEqual(checkRule(topic), [])
+  assert.ok(checkRule({ ...topic, topicOrder: [Infinity] as unknown as string[] }).length)
+  assert.ok(checkRule({ ...topic, topicOrder: ['\ud800'] }).length)
+  assert.ok(checkRule({ ...rule, follow: [{ collective: 'x', topics: [14] as unknown as string[] }] }).length)
+  assert.ok(checkRule({ ...rule, until: '2027-99-99T99:00:00Z' }).length)
+  assert.deepEqual(checkRule({ ...rule, until: '2027-01-05T14:00:00Z' }), [])
+})

@@ -1,3 +1,7 @@
+const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+/** Whether a string is Unicode text, which JCS needs: a lone surrogate has no UTF-8. */
+export const isText = (x: unknown): x is string => typeof x === 'string' && !LONE.test(x)
+
 /**
  * RFC 8785 JSON Canonicalization Scheme (JCS). Every log entry is the UTF-8 of
  * canonicalize(envelope), so the same entry always hashes the same, in any language.
@@ -10,14 +14,14 @@ export function canonicalize(value: unknown): string {
     return JSON.stringify(value)
   }
   if (typeof value === 'string') {
-    if (/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value)) throw new TypeError('JCS: lone surrogate in string')
+    if (!isText(value)) throw new TypeError('JCS: lone surrogate in string')
     return JSON.stringify(value)
   }
   if (Array.isArray(value)) return `[${value.map((v) => canonicalize(v === undefined ? null : v)).join(',')}]`
   if (typeof value === 'object') {
     // Default sort compares UTF-16 code units, as RFC 8785 requires.
     const keys = Object.keys(value as object).filter((k) => (value as Record<string, unknown>)[k] !== undefined).sort()
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalize((value as Record<string, unknown>)[k])}`).join(',')}}`
+    return `{${keys.map((k) => `${canonicalize(k)}:${canonicalize((value as Record<string, unknown>)[k])}`).join(',')}}`
   }
   throw new TypeError(`JCS: unsupported value of type ${typeof value}`)
 }

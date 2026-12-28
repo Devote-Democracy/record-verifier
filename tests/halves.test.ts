@@ -167,3 +167,24 @@ test('the Intake blob: one size per stage, exact shape, and receipts that need a
   assert.equal(await verifyIntakeReceipt({ ...r, sigs }, wire, spkis.slice(1), 3), false, 'an unpinned key')
   assert.deepEqual(intakeReceiptPayload(r), new Uint8Array([...utf8('devote-record/intake-receipt/v1'), 0, ...utf8(canonicalize({ at: r.at, blob: r.blob, manifest: M }))]))
 })
+
+test('no half makes arrival throw: text that is not Unicode, base64url that does not decode, counters past 32 bits, deep nesting', async () => {
+  const wrap = (o: unknown, role: 'a' | 'b') => padTo(utf8(typeof o === 'string' ? o : JSON.stringify(o)), halfSize(plan, role))
+  const c = { choice: { value: 'a'.repeat(64) } }
+  const t = Object.fromEntries(plan.tables.map(({ id }) => [id, { nonce: 'AAAA', publicShare: 'AAAA', share: 'AAAA' }]))
+  const a = { v: 1, role: 'a', manifest: 3, label: 'L', chainKey: 'A'.repeat(43), epoch: 0, seq: 1, spki: 'AAAA', commitments: c, tables: t, sig: 'A'.repeat(86) }
+  const b = { v: 1, role: 'b', manifest: 3, commitments: c, tables: t }
+  assert.deepEqual(await arriveA(plan, 3, wrap(a, 'a')), { kind: 'drop', reason: 'bad signature' })
+  assert.equal((await arriveB(plan, 3, wrap(b, 'b'))).kind, 'ok')
+  const shape = [
+    { label: '\ud800' }, { label: 'x\udc00' }, { epoch: 2 ** 32 }, { seq: 2 ** 32 }, { seq: 0 }, { spki: 'A' }, { spki: 'AAAAA' }, { commitments: { '\ud800': c.choice } },
+    { commitments: { choice: { '\udfff': 'a'.repeat(64) } } }, { tables: { ...t, totals: { ...t.totals, nonce: 'A' } } },
+  ]
+  for (const x of shape) assert.deepEqual(await arriveA(plan, 3, wrap({ ...a, ...x }, 'a')), { kind: 'drop', reason: 'not a half of A' }, JSON.stringify(x))
+  assert.equal((await arriveA(plan, 3, wrap({ ...a, seq: 2 ** 32 - 1, epoch: 2 ** 32 - 1 }, 'a')) as { reason?: string }).reason, 'bad signature')
+  assert.deepEqual(await arriveB(plan, 3, wrap({ ...b, tables: { ...t, totals: { ...t.totals, share: 'A' } } }, 'b')), { kind: 'drop', reason: 'not a half of B' })
+  for (const x of ['['.repeat(5000), 'null', '1e999', '{"__proto__":1}', '']) {
+    assert.equal((await arriveA(plan, 3, wrap(x, 'a'))).kind, 'drop')
+    assert.equal((await arriveB(plan, 3, wrap(x, 'b'))).kind, 'drop')
+  }
+})

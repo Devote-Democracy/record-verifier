@@ -57,7 +57,7 @@ pub struct Input {
     pub plan: String,
     /// The stage, and every stage a ballot was cast in.
     pub stages: BTreeMap<u64, Stage>,
-    /// In C_sel order: by digest.
+    /// In C_sel order: by digest, then stage.
     pub ballots: Vec<Ballot>,
     /// The other aggregator's verifier list.
     #[serde(with = "serde_bytes")]
@@ -97,7 +97,7 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
     let (mut valid, mut missing) = (0, 0);
 
     for (i, b) in input.ballots.iter().enumerate() {
-        ensure(i == 0 || input.ballots[i - 1].digest < b.digest, "the selected ballots are out of order or repeat")?;
+        ensure(i == 0 || (input.ballots[i - 1].digest, input.ballots[i - 1].stage) < (b.digest, b.stage), "the selected ballots are out of order or repeat")?;
         csel.update(if i == 0 { "[" } else { "," });
         csel.update(format!("{{\"ballot\":\"{}\",\"stage\":{}}}", hex(&b.digest), b.stage));
         used.insert(b.stage);

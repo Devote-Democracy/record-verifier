@@ -11,7 +11,7 @@ import { commitment, type Commitments } from '../src/commitment.ts'
 import { validateEnvelope, type Envelope } from '../src/envelope.ts'
 import { add, decodeVec, encodeVec, zeros, ENCODED_SIZE, type F } from '../src/prio3/field.ts'
 import {
-  TALLY_SCHEME, TALLY_SCHEME_SHA256, aggShareHash, castShares, checkHalf, checkTablePlan, checkTallyBody, checkTallyStage, cselHash, finishRole, measurementIndex, publishTally,
+  sortSelected, TALLY_SCHEME, TALLY_SCHEME_SHA256, aggShareHash, castShares, checkHalf, checkTablePlan, checkTallyBody, checkTallyStage, cselHash, finishRole, measurementIndex, publishTally,
   shardBallot, shareHash, tableCtx, tableLength, tableVdaf, verifierList, verifierListHash, verifyKey,
   type DisclosureParams, type HalfTable, type Selected, type TablePlan, type TallyBody, type TallyScheme,
 } from '../src/tally.ts'
@@ -336,3 +336,9 @@ test(name('vectors: fixed inputs give the published values'), async () => {
   assert.deepEqual(await shardBallot(plan, M, fromBase64Url(v.shareSeed), 'no', v.values).then((r) => r.shares), v.shares)
 })
 }
+
+test('the selected list may hold one digest under two stages, never one entry twice', async () => {
+  const d = 'ab'.repeat(32)
+  assert.deepEqual(sortSelected([{ stage: 7, ballot: d }, { stage: 3, ballot: d }]).map((x) => x.stage), [3, 7])
+  assert.throws(() => sortSelected([{ stage: 7, ballot: d }, { stage: 7, ballot: d }]), /twice/)
+})

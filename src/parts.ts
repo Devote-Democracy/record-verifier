@@ -3,7 +3,7 @@ import { ballotDigest } from './bound.ts'
 import type { Commitments } from './commitment.ts'
 import { checkRule, partSigPayload, ruleDigest, type Rule } from './deleg.ts'
 import {
-  ballotSigPayload, deviceIdOf, halfSize, halfTables, unpad, type HalfA, type HalfB, type TableHalfWire,
+  ballotSigPayload, deviceIdOf, halfSize, halfTables, isB64u, isCommitments, isCounter, isLabel, isTables, isUint, keysAre, neverThrow, unpad, type HalfA, type HalfB, type TableHalfWire,
 } from './halves.ts'
 import { checkHalf, type TablePlan, type TableShares } from './tally.ts'
 
@@ -21,28 +21,8 @@ export type HalfPart = {
   commitments: Commitments; tables: Record<string, TableHalfWire>; sig: string
 }
 
-const B64U = /^[A-Za-z0-9_-]*$/
 const HEX64 = /^[0-9a-f]{64}$/
-const isUint = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
-const isB64u = (x: unknown, len?: number): x is string => {
-  if (typeof x !== 'string' || !B64U.test(x)) return false
-  if (len === undefined) return true
-  try { return fromBase64Url(x).length === len } catch { return false }
-}
-const keysAre = (o: object, keys: string[]) => {
-  const k = Object.keys(o).sort()
-  const want = [...keys].sort()
-  return k.length === want.length && k.every((x, i) => x === want[i])
-}
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x)
-function isCommitments(x: unknown): x is Commitments {
-  return isObject(x) && Object.values(x).every((levels) => isObject(levels)
-    && Object.values(levels).every((c) => typeof c === 'string' && /^[0-9a-f]{64}$|^[0-9a-f]{128}$/.test(c)))
-}
-function isTables(x: unknown): x is Record<string, TableHalfWire> {
-  return isObject(x) && Object.values(x).every((t) => isObject(t) && keysAre(t, ['nonce', 'publicShare', 'share'])
-    && isB64u(t['nonce']) && isB64u(t['publicShare']) && isB64u(t['share']))
-}
 /** A rule with exactly 17.3's members, and nothing else, that `checkRule` accepts. */
 function isRule(x: unknown): x is Rule {
   if (!isObject(x)) return false
@@ -50,23 +30,22 @@ function isRule(x: unknown): x is Rule {
   if (!Array.isArray(x['follow']) || !x['follow'].every((f) => isObject(f) && keysAre(f, ['collective', 'topics']))) return false
   return checkRule(x as Rule).length === 0
 }
-const isLabel = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 128
 
 /** Parses an opened version 2 A half (17.3), or null when its shape isn't exactly one of the two kinds. */
 export function parseHalfA2(bytes: Uint8Array): HalfA2 | HalfPart | null {
   let h: Record<string, unknown>
   try { h = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) } catch { return null }
   if (!isObject(h) || h['v'] !== 2 || h['role'] !== 'a') return null
-  if (!isUint(h['manifest']) || !isLabel(h['label']) || !isUint(h['epoch']) || !isB64u(h['spki']) || !isB64u(h['sig'], 64)) return null
+  if (!isUint(h['manifest']) || !isLabel(h['label']) || !isCounter(h['epoch']) || !isB64u(h['spki']) || !isB64u(h['sig'], 64)) return null
   if (!isCommitments(h['commitments']) || !isTables(h['tables'])) return null
   if (h['kind'] === 'ballot') {
     const ok = keysAre(h, ['v', 'role', 'kind', 'manifest', 'label', 'chainKey', 'epoch', 'seq', 'spki', 'commitments', 'tables', 'sig'])
-      && isB64u(h['chainKey'], 32) && isUint(h['seq']) && (h['seq'] as number) >= 1
+      && isB64u(h['chainKey'], 32) && isCounter(h['seq']) && (h['seq'] as number) >= 1
     return ok ? (h as HalfA2) : null
   }
   if (h['kind'] === 'deleg-part') {
     const ok = keysAre(h, ['v', 'role', 'kind', 'manifest', 'label', 'dchainKey', 'epoch', 'dseq', 'spki', 'plan', 'part', 'parts', 'rule', 'set', 'commitments', 'tables', 'sig'])
-      && isB64u(h['dchainKey'], 32) && isUint(h['dseq']) && (h['dseq'] as number) >= 1
+      && isB64u(h['dchainKey'], 32) && isCounter(h['dseq']) && (h['dseq'] as number) >= 1
       && typeof h['plan'] === 'string' && HEX64.test(h['plan']) && isUint(h['part']) && isUint(h['parts'])
       && (h['part'] as number) < (h['parts'] as number) && isRule(h['rule'])
       && Array.isArray(h['set']) && h['set'].length === h['parts'] && h['set'].every((d) => typeof d === 'string' && HEX64.test(d))
@@ -87,7 +66,8 @@ export type ArrivalA2 =
  * `planKey` and that it is one of `n` parts for the plan's `n` choices. Then the hash checks: a signed half whose shares fail
  * is kept (`sharesOk: false`), linked and applied, and never counted. A version 1 half is malformed here.
  */
-export async function arriveA2(plan: TablePlan, planKey: string, manifest: number, opened: Uint8Array): Promise<ArrivalA2> {
+export const arriveA2 = (plan: TablePlan, planKey: string, manifest: number, opened: Uint8Array): Promise<ArrivalA2> => neverThrow(() => checkA2(plan, planKey, manifest, opened))
+async function checkA2(plan: TablePlan, planKey: string, manifest: number, opened: Uint8Array): Promise<ArrivalA2> {
   const json = unpad(opened, halfSize(plan, 'a'))
   const h = json && parseHalfA2(json)
   if (!h) return { kind: 'drop', reason: 'not a version 2 half of A' }

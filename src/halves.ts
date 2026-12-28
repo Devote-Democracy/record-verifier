@@ -1,5 +1,5 @@
 import { concat, fromBase64Url, toBase64Url } from './bytes.ts'
-import { canonicalize, utf8 } from './canonical.ts'
+import { canonicalize, isText, utf8 } from './canonical.ts'
 import type { Commitments } from './commitment.ts'
 import { ballotDigest } from './bound.ts'
 import { sha256 } from './hash.ts'
@@ -77,22 +77,24 @@ export function unpad(padded: Uint8Array, size: number): Uint8Array | null {
 export const padHalf = (plan: TablePlan, h: { role: 'a' | 'b' }): Uint8Array => padTo(encodeHalf(h), halfSize(plan, h.role))
 
 const B64U = /^[A-Za-z0-9_-]*$/
-const isUint = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
-const isB64u = (x: unknown, len?: number): x is string => {
-  if (typeof x !== 'string' || !B64U.test(x)) return false
-  if (len === undefined) return true
-  try { return fromBase64Url(x).length === len } catch { return false }
-}
-const keysAre = (o: object, keys: string[]) => {
+export const isUint = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0
+/** A key epoch or a sequence: a leaf's view holds them in 32 bits (14.3), so a larger one could never be linked. */
+export const isCounter = (x: unknown): x is number => isUint(x) && x <= 0xffffffff
+export const isLabel = (x: unknown): x is string => isText(x) && x.length > 0 && x.length <= 128
+/** Base64url that decodes (no length leaves one character over), to `len` bytes if given. */
+export const isB64u = (x: unknown, len?: number): x is string =>
+  typeof x === 'string' && B64U.test(x) && x.length % 4 !== 1 && (len === undefined || Math.floor((x.length * 3) / 4) === len)
+export const keysAre = (o: object, keys: string[]) => {
   const k = Object.keys(o).sort()
-  return k.length === keys.length && k.every((x, i) => x === [...keys].sort()[i])
+  const want = [...keys].sort()
+  return k.length === want.length && k.every((x, i) => x === want[i])
 }
-function isCommitments(x: unknown): x is Commitments {
+export function isCommitments(x: unknown): x is Commitments {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return false
-  return Object.values(x).every((levels) => levels && typeof levels === 'object' && !Array.isArray(levels)
-    && Object.values(levels).every((c) => typeof c === 'string' && /^[0-9a-f]{64}$|^[0-9a-f]{128}$/.test(c)))
+  return Object.entries(x).every(([f, levels]) => isText(f) && levels && typeof levels === 'object' && !Array.isArray(levels)
+    && Object.keys(levels).every(isText) && Object.values(levels).every((c) => typeof c === 'string' && /^[0-9a-f]{64}$|^[0-9a-f]{128}$/.test(c)))
 }
-function isTables(x: unknown): x is Record<string, TableHalfWire> {
+export function isTables(x: unknown): x is Record<string, TableHalfWire> {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return false
   return Object.values(x).every((t) => t && typeof t === 'object' && keysAre(t, ['nonce', 'publicShare', 'share'])
     && isB64u((t as TableHalfWire).nonce) && isB64u((t as TableHalfWire).publicShare) && isB64u((t as TableHalfWire).share))
@@ -108,8 +110,7 @@ export function parseHalf(bytes: Uint8Array, role: 'a' | 'b'): HalfA | HalfB | n
   if (!isUint(h['manifest']) || !isCommitments(h['commitments']) || !isTables(h['tables'])) return null
   if (role === 'b') return keysAre(h, ['v', 'role', 'manifest', 'commitments', 'tables']) ? (h as HalfB) : null
   const ok = keysAre(h, ['v', 'role', 'manifest', 'label', 'chainKey', 'epoch', 'seq', 'spki', 'commitments', 'tables', 'sig'])
-    && typeof h['label'] === 'string' && (h['label'] as string).length > 0 && (h['label'] as string).length <= 128
-    && isB64u(h['chainKey'], 32) && isUint(h['epoch']) && isUint(h['seq']) && (h['seq'] as number) >= 1
+    && isLabel(h['label']) && isB64u(h['chainKey'], 32) && isCounter(h['epoch']) && isCounter(h['seq']) && (h['seq'] as number) >= 1
     && isB64u(h['spki']) && isB64u(h['sig'], 64)
   return ok ? (h as HalfA) : null
 }
@@ -133,12 +134,18 @@ export type Arrival =
   | { kind: 'drop'; reason: string }
   | { kind: 'ok'; digest: string; sharesOk: boolean; device?: string }
 
+/** No half may stop the ones behind it: whatever a check makes of bytes nobody expected, throwing included, they are dropped. */
+export async function neverThrow<T>(check: () => Promise<T>): Promise<T | { kind: 'drop'; reason: string }> {
+  try { return await check() } catch { return { kind: 'drop', reason: 'malformed' } }
+}
+
 /**
  * A's checks on arrival, on the opened (padded) plaintext: the padding, the shape, the manifest it was sealed for, the voting key's signature (a bad one is dropped),
  * then the hash checks. A signed half whose shares fail is still a ballot (`sharesOk: false`): A links and applies it,
  * and it never counts.
  */
-export async function arriveA(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfA }> {
+export const arriveA = (plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfA }> => neverThrow(() => checkA(plan, manifest, opened))
+async function checkA(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfA }> {
   const json = unpad(opened, halfSize(plan, 'a'))
   const h = json && parseHalf(json, 'a')
   if (!h) return { kind: 'drop', reason: 'not a half of A' }
@@ -155,7 +162,8 @@ export async function arriveA(plan: TablePlan, manifest: number, opened: Uint8Ar
  * B's checks on arrival, on the opened (padded) plaintext: the padding, the shape, the manifest, and the hash checks. B can't tell a forged half from a real one; a half
  * whose digest A never selects is never used.
  */
-export async function arriveB(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfB }> {
+export const arriveB = (plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfB }> => neverThrow(() => checkB(plan, manifest, opened))
+async function checkB(plan: TablePlan, manifest: number, opened: Uint8Array): Promise<Arrival & { half?: HalfB }> {
   const json = unpad(opened, halfSize(plan, 'b'))
   const h = json && parseHalf(json, 'b')
   if (!h) return { kind: 'drop', reason: 'not a half of B' }

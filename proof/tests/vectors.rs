@@ -65,6 +65,16 @@ fn a_ballot_cannot_be_dropped_changed_or_added_quietly() {
     let mut i = honest.clone();
     i.ballots.swap(0, 1);
     assert!(run(&i).unwrap_err().contains("out of order"));
+    // one digest under two stages, a copy signed by another voter: allowed, in stage order, and invalid where it wasn't cast
+    let mut i = honest.clone();
+    let k = i.ballots.iter().position(|b| b.stage == 3).unwrap();
+    let mut copy = i.ballots[k].clone();
+    copy.stage = 7;
+    i.ballots.insert(k + 1, copy);
+    // (the other list is a ballot short of it now)
+    assert!(!run(&i).unwrap_err().contains("out of order"));
+    i.ballots.swap(k, k + 1);
+    assert!(run(&i).unwrap_err().contains("out of order"));
     // claimed for another stage
     let mut i = honest.clone();
     let k = i.ballots.iter().position(|b| b.stage == 3).unwrap();

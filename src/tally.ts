@@ -251,7 +251,7 @@ export async function cselHash(selected: { stage: number; ballot: string }[]): P
 
 export function sortSelected<T extends { stage: number; ballot: string }>(selected: T[]): T[] {
   const s = [...selected].sort((x, y) => (x.ballot < y.ballot ? -1 : x.ballot > y.ballot ? 1 : x.stage - y.stage))
-  for (let i = 1; i < s.length; i++) if (s[i]!.ballot === s[i - 1]!.ballot) throw new RangeError('a ballot is selected twice')
+  for (let i = 1; i < s.length; i++) if (s[i]!.ballot === s[i - 1]!.ballot && s[i]!.stage === s[i - 1]!.stage) throw new RangeError('a ballot is selected twice')
   return s
 }
 

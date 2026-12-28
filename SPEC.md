@@ -1,12 +1,12 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 20**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 21**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
 draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
 draft 15 adds the registry's anchored heads (section 19); draft 16 approved app builds (section 20); draft 17 the machine list on
-Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14).
+Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14); draft 21 what a hostile half may not do (14.3, 15.5, 15.9).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -422,6 +422,10 @@ link and `keyEpoch` (the label's key epoch when intake closed), then one flags b
 Each key seals exactly one view per stage, so the fixed nonce is safe. Sealing keeps the count, epochs
 and flags of each pseudonymous leaf from being published, even in aggregate.
 
+**One chain key, one label.** A chain key isn't signed, so two voters can send the same one. The label whose ballot with it arrived first in the stage
+has the leaf; any other label that sent it is padded like a label that sent nothing. Its ballots are selected and counted as always,
+and its own check fails, as its own phone made it.
+
 **Padding.** The tree MUST hold one leaf per eligible label: labels that sent nothing get a **dummy
 leaf** of random `slot`, `head` and `sealed` bytes, never at their real slot. So `leafCount` is the
 eligible label count, and says nothing about turnout, cancellations or late ballots. A dummy can't be
@@ -664,7 +668,9 @@ vote design, which the selection receipt proves. Each selected ballot is either:
 - a **carry**: a ballot cast in an earlier stage of the bill, counted with the shares it was cast with.
 
 The selected list is `C_sel`: entries `{ "stage": <leaf index of the stage it was cast in>, "ballot":
-<ballotDigest> }`, sorted by `ballot`, with no ballot twice. Only its hash is published:
+<ballotDigest> }`, sorted by `ballot`, then `stage`, with no entry twice. One digest can stand under two stages: a voter can sign a copy of a
+ballot somebody else cast in another stage. The copy is checked in the context of the stage it names, so it is invalid there, and the original
+is untouched. Only its hash is published:
 `csel = SHA-256("devote-record/csel/v1" || 0x00 || JCS(C_sel))`. A stage flooded beyond its extension has no
 selection and no result, and its last live ballots still carry into the next stage.
 
@@ -792,7 +798,11 @@ proofs read one encoding. Halves are never published.
   `ballot` is the ballot digest in hex. The key is the label's voting device: its id is
   `base64url(SHA-256(spki))`.
 - The chain key (14.1) travels only in A's half. B's half names no label, key or device.
+- `epoch` and `seq` are at most 2³² − 1, `seq` from 1: a leaf's view holds them in 32 bits (14.3). `label` is 1 to 128 characters of Unicode
+  text, with no lone surrogate, and so is every key of `commitments`. Every base64url member decodes.
 - No other member is allowed. A half with any other shape is malformed.
+- Halves are whatever a phone chose to send. An aggregator MUST drop a malformed one and go on: no half may stop, delay or change what happens
+  to another.
 
 **Padding.** A half's length mustn't say anything about the voter: which fields they stated, their label,
 their sequence. Before sealing, each half is padded to one size per stage and aggregator:
@@ -908,7 +918,7 @@ this package to the same bytes. `H(name, x)` is `SHA-256("devote-record/" || nam
 ```
 - `stages` has the beacon and the tally scheme of the stage and of every stage a selected ballot was cast in, and no other. A checker
   takes both from those stages' own entries.
-- `csel` is over ballots in strictly rising digest order, so none is counted twice. `count` is how many.
+- `csel` is over entries in strictly rising order of ballot digest, then stage, so none is counted twice. `count` is how many.
 - `own` and `other` are the hashes of its own verifier list, which the program computes, and of the other aggregator's, which it is
   given. Each proof fixes what the other was given: A's `own` is B's `other`, and the reverse.
 - `agg` are the hashes of its aggregate share per table (15.6), over the `valid` ballots.
@@ -1137,7 +1147,7 @@ the context of its **carrier** stage: any stage open when it is sent whose `plan
 ```
 `follow` holds at most 8 collectives, in priority order, with no id twice. An empty `follow` is a **revoke**: it is sent as
 a full set of parts like any instruction, so a revoke looks like a change. `topicOrder` is required with `policy: topic`
-and forbidden otherwise. `ruleDigest = SHA-256("devote-record/rule/v1" || 0x00 || JCS(rule))`.
+and forbidden otherwise, and holds topic ids only; `until` is a real date. `ruleDigest = SHA-256("devote-record/rule/v1" || 0x00 || JCS(rule))`.
 
 **A's half of a part** (version 2 of 15.9's A half):
 ```json
@@ -1157,7 +1167,7 @@ and forbidden otherwise. `ruleDigest = SHA-256("devote-record/rule/v1" || 0x00 |
 - **B's half is 15.9's, unchanged,** for parts and ballots alike: B can't tell them apart.
 - Every half is padded to the stage's `halfSize` (15.9). The rule fits in the 16,384-byte slack.
 
-**The instruction lane.** `dseq` is the label's instruction counter under each key epoch, from 1; it is separate from the
+**The instruction lane.** `dseq` is the label's instruction counter under each key epoch, from 1 to 2³² − 1; it is separate from the
 ballot `seq`, and an instruction and a ballot never outrank each other by sequence. All the sets of one instruction carry the
 same `(epoch, dseq)` and the same rule; a part whose rule differs from that of a part A already holds under the same
 `(epoch, dseq)` is malformed.
@@ -1476,6 +1486,10 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 21 (2026-12-28):** hostile halves. `epoch`, `seq` and `dseq` fit 32 bits, text is Unicode text, base64url decodes, and an aggregator drops
+  a malformed half without stopping (15.9, 17.3). Two labels with one chain key: the first to arrive has the leaf (14.3). `C_sel` is in order of ballot
+  digest, then stage, so a copy of another stage's ballot can't stop a count (15.5, 15.12). No entry on the record changes.
 
 - **Draft 20 (2026-12-28):** the registry's log, as a proof reads it (15.14). Nothing in this record's own entries changes: section 19's heads
   are hashes of that log's entries in either form.

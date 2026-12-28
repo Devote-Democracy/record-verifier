@@ -185,11 +185,12 @@ export function checkRule(r: Rule): string[] {
   else {
     const ids = r.follow.map((f) => f.collective)
     if (!ids.every((x) => typeof x === 'string' && ID.test(x)) || new Set(ids).size !== ids.length) out.push('follow names each collective once, by id')
-    for (const f of r.follow) if (f.topics !== 'all' && !(Array.isArray(f.topics) && f.topics.length >= 1 && f.topics.every((t) => TOPIC.test(t)))) out.push('topics are "all" or a list of topic ids')
+    for (const f of r.follow) if (f.topics !== 'all' && !(Array.isArray(f.topics) && f.topics.length >= 1 && f.topics.every((t) => typeof t === 'string' && TOPIC.test(t)))) out.push('topics are "all" or a list of topic ids')
   }
   if (r.policy !== 'collective' && r.policy !== 'topic') out.push('policy is "collective" or "topic"')
   if ((r.policy === 'topic') !== Array.isArray(r.topicOrder)) out.push('topicOrder goes with policy "topic", and only with it')
-  if (r.until !== undefined && !/^\d{4}-\d{2}-\d{2}T\d{2}:00:00(\.000)?Z$/.test(r.until)) out.push('until is an ISO 8601 hour in UTC')
+  if (Array.isArray(r.topicOrder) && !r.topicOrder.every((t) => typeof t === 'string' && TOPIC.test(t))) out.push('topicOrder is a list of topic ids')
+  if (r.until !== undefined && !(/^\d{4}-\d{2}-\d{2}T\d{2}:00:00(\.000)?Z$/.test(r.until) && Number.isFinite(Date.parse(r.until)))) out.push('until is an ISO 8601 hour in UTC')
   return out
 }
 /** ruleDigest = SHA-256("devote-record/rule/v1" || 0x00 || JCS(rule)), hex. */
