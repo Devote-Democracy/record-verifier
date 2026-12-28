@@ -11,13 +11,14 @@ keccak = "=0.2.4"
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = { version = "=1.0.154", features = ["raw_value"] }
-sha2 = "=0.10.9"
+sha2 = { version = "=0.10.9", features = ["compress"] }
 
 [dev-dependencies]
 # The reference the ballot check is held to.
 prio = { version = "=0.18.1", default-features = false }
 flate2 = "1"
 hex = "0.4"
+rand_core = "0.10"
 postcard = { version = "1", features = ["use-std"] }
 
 [profile.dev]

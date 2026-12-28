@@ -1,12 +1,12 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 18**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 19**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
 draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
 draft 15 adds the registry's anchored heads (section 19); draft 16 approved app builds (section 20); draft 17 the machine list on
-Ethereum (section 21).
+Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -107,6 +107,7 @@ ciphertexts, signatures), as each schema field says.
 | record | `bound-record-v1` | Section 14: per-key ballot chains, one received root, and the voter's bound record |
 | record | `bound-record-v2` | Section 17: `bound-record-v1` plus delegation chains and the delegation record |
 | tally | `prio3-bound-v2` | Section 17.8: `prio3-bound-v1` plus delegation parts. Only with `bound-record-v2` |
+| tally | `prio3-bound-sha256-v1`, `prio3-bound-sha256-v2` | 15.13: `prio3-bound-v1` and `-v2` with SHA-256 as Prio3's hash |
 | delegation | `standing-v1` | Section 17: standing delegation to a collective, applied at close |
 | stance | `stance-v1` | Section 17.2: collectives' signed stances on the log |
 | builds | `app-builds-v1` | Section 20: the app builds a stage takes ballots from |
@@ -118,7 +119,7 @@ ciphertexts, signatures), as each schema field says.
 A new approach is a new scheme id. Entries under older ids stay verifiable by the rules for those ids.
 
 A manifest without a `record` port is a `reveal-and-count-v1` stage, read by sections 6 to 10 as before.
-The tally scheme of `bound-record-v1` stages is `prio3-bound-v1` (section 15). A verifier reports any
+The tally scheme of `bound-record-v1` stages is `prio3-bound-v1` (section 15) or `prio3-bound-sha256-v1` (15.13). A verifier reports any
 other tally scheme on such a stage as unknown, as section 4 requires.
 
 ## 5a. What is voted on
@@ -473,7 +474,7 @@ unchanged by it. The format has no field for whether a value is covered, and a r
 - `ballot` is the last ballot the device sent in the stage, with the openings of **every** commitment it
   carried, or `null` if it sent none. A carried stage's record has `ballot: null`.
 - `epoch` is the key epoch of that ballot, or, with no ballot, of the key that wrote the record.
-- `shareSeed` is present when the stage's tally is `prio3-bound-v1`: the 32 bytes the ballot's tally
+- `shareSeed` is present when the stage's tally is one of section 15's: the 32 bytes the ballot's tally
   shares were derived from (15.3). No field may be named `shares`.
 - Schema: `schemas/bound-record-v1.schema.json#/$defs/record`.
 
@@ -490,7 +491,7 @@ key epoch.
 3. Open the view. If it doesn't open, **fail**. Let `current = max(keyEpoch, deviceEpoch)`.
 4. A record with no ballot reads **stale** if `record.epoch < current`, else **fail**: ballots were
    received that the record doesn't show.
-5. Recompute every commitment from the record's openings; under `prio3-bound-v1`, also the `shares`
+5. Recompute every commitment from the record's openings; under a tally of section 15, also the `shares`
    commitment from `shareSeed` (15.4), and **fail** if there is no `shareSeed`. Then `ballotDigest`, then
    `head_n` from the view's `head_{n-1}`, `n`, `epoch`, `seq`, `late` and `coercionNote`. If `n = 1`, the
    view's `head_{n-1}` MUST be `head_0`. The record is the **last ballot** only if this equals the leaf's
@@ -579,6 +580,8 @@ vectors:
 
 Any later draft or RFC is a new scheme id. The draft's vectors pass in this package's tests.
 
+`prio3-bound-sha256-v1` is this whole section with another hash inside Prio3 (15.13).
+
 ### 15.1 The table plan
 
 A manifest under this scheme MUST declare its tables:
@@ -605,7 +608,7 @@ The plan's rules:
 - **Size.** A table has `length = |choices| × Π (|values at its field's finest level| + 1)` cells. That MUST
   be at most 65,536.
 - **Carries.** A stage MUST have the same `choices`, `tableFields` and `tables` as every stage it carries from
-  (`carryFrom`). Otherwise a carried ballot couldn't count.
+  (`carryFrom`). Otherwise a carried ballot couldn't count. The stages' tally schemes may differ (15.13).
 - **Withholding limit.** `disclosure.maxWithheldShare` (default 0.1) is the most a table may withhold, as a
   share of the counted ballots, before B publishes it one level coarser (15.6).
 
@@ -670,7 +673,7 @@ It is published in the `cutoff` entry and again in the `tally` entry, which must
 ```
 vk_t = HKDF-SHA256(IKM = beacon, salt = empty, info = "devote-record/verify-key/v1" || 0x00 || JCS(manifest leaf index) || 0x00 || t, L = 32)
 ```
-Every ballot is verified with the key and `ctx_t` of the stage it was cast in, carries included. Nobody knows
+Every ballot is verified with the key, the `ctx_t` and the tally scheme's hash of the stage it was cast in, carries included. Nobody knows
 `vk_t` before every counted ballot of that stage was sent. That is what Prio3's robustness needs.
 
 **Verification.**
@@ -721,7 +724,7 @@ fields (which 15.1 forbids). Both are open questions for the review.
 
 One per stage, after its `received` entry. Schema: `tallyPrio3` in `schemas/record-v1.schema.json`.
 ```json
-{ "manifest": <leaf index>, "scheme": "prio3-bound-v1", "result": "counted" | "none", "reason"?: "flood" | "below-k",
+{ "manifest": <leaf index>, "scheme": <the manifest's schemes.tally>, "result": "counted" | "none", "reason"?: "flood" | "below-k",
   "beacon": <hex>, "valid"?: <n>, "invalid"?: <n>, "totals"?: { <choice>: <n> },
   "tables"?: [ { "id", "field", "level", "rows": [ { "value", "counts" } ], "withheld"?: { "rows", "counts" } } ],
   "disclosureReport"?: { "k", "l", "minChoiceSupport", "maxWithheldShare", "counted", "tables": [ { "id", "level", "groupsWithheld", "rowsWithheld" } ] },
@@ -869,7 +872,7 @@ stage's verification until that mark has passed the stage's close.
 ### 15.11 The stage's manifest
 
 A stage under the bound record declares `schemes` `{ "record": "bound-record-v1", "tally": "prio3-bound-v1",
-"cutoff": "hidden-cutoff-v1", "disclosure": "sdc-kl-v1" }`. Its manifest:
+"cutoff": "hidden-cutoff-v1", "disclosure": "sdc-kl-v1" }`, or `prio3-bound-sha256-v1` as its `tally`. Its manifest:
 - carries its table plan (15.1);
 - names the keys of the roles the phone seals to, as their attested instances made them:
   ```json
@@ -900,10 +903,11 @@ this package to the same bytes. `H(name, x)` is `SHA-256("devote-record/" || nam
 **`aggregation`**, one per aggregator:
 ```json
 { "v": 1, "statement": "aggregation", "role": "a" | "b", "manifest": <leaf index>, "plan": <H("proof-plan", { choices, tableFields, tables })>,
-  "beacons": { <leaf index>: <hex> }, "csel": <hex>, "count": <n>, "valid": <n>, "missing": <n>,
+  "stages": { <leaf index>: { "beacon": <hex>, "tally": <scheme id> } }, "csel": <hex>, "count": <n>, "valid": <n>, "missing": <n>,
   "own": <hex>, "other": <hex>, "agg": { t: <hex> } }
 ```
-- `beacons` has the stage's beacon and that of every stage a selected ballot was cast in, and no other.
+- `stages` has the beacon and the tally scheme of the stage and of every stage a selected ballot was cast in, and no other. A checker
+  takes both from those stages' own entries.
 - `csel` is over ballots in strictly rising digest order, so none is counted twice. `count` is how many.
 - `own` and `other` are the hashes of its own verifier list, which the program computes, and of the other aggregator's, which it is
   given. Each proof fixes what the other was given: A's `own` is B's `other`, and the reverse.
@@ -921,6 +925,41 @@ this package to the same bytes. `H(name, x)` is `SHA-256("devote-record/" || nam
 it has.
 
 **`selection`** isn't specified yet: it replays the registration log.
+
+### 15.13 The tally with SHA-256 (`prio3-bound-sha256-v1`)
+
+An `aggregation` receipt proves every hash its aggregator computed. TurboSHAKE128 is most of that work, because a RISC Zero prover has
+no circuit for it; it has one for SHA-256. This scheme changes the hash and nothing else, and proving a ballot takes about half the
+steps.
+
+`prio3-bound-sha256-v1` is `prio3-bound-v1` with two changes inside Prio3Histogram:
+- **XofSha256** replaces XofTurboShake128 everywhere.
+- **The algorithm id** is `0xFFFF0004` instead of `0x00000004`. It is in the draft's range for private use, and it goes into every
+  domain separation tag, so no hash input is shared between the schemes.
+
+`prio3-bound-sha256-v2` is `prio3-bound-v2` (17.8) with the same two changes.
+
+**XofSha256.** For a 32-byte `seed`, a domain separation tag `dst` and a `binder`, `message` is framed as the draft frames
+XofTurboShake128's input (its section 6.2.1):
+```
+message = le16(len(dst)) || dst || u8(len(seed)) || seed || binder
+root    = SHA-256(64 zero bytes || message)
+output  = SHA-256(root || be32(0)) || SHA-256(root || be32(1)) || …
+```
+`le16` is two little-endian bytes, `be32` four big-endian ones. A seed is the first 32 bytes of output. A vector of field elements is
+read from it as the draft reads one: 16 little-endian bytes at a time, skipping any that aren't below the modulus.
+
+**Why it has this shape.** Proofs of Prio3 treat its hash as a random function of any output length. SHA-256 alone isn't one: whoever
+knows a digest can extend its input. `root` is therefore hashed again, never given out, and computed behind one block of zeros, so no
+input of the first kind can be read as one of the second. RFC 9380's `expand_message_xmd` uses its zero block for the same reason.
+
+**Not the draft's.** The draft defines Prio3Histogram with TurboSHAKE128 only. Its security argument needs a hash that behaves as
+above, not that one in particular, but this combination has no test vectors of its own there. `tests/vectors/xof-sha256.json` and
+`tests/vectors/prio3-bound-sha256-v1.json` are this package's, which two other implementations match. **It is one more item for the
+external cryptography review.**
+
+**Mixing.** A bill's stages may use either scheme. A ballot is made, checked, counted and read back with the hash of the stage it was
+cast in: a carry keeps its own, and so does an instruction's part (17.3), which was made for its carrier stage.
 
 ## 16. The hidden cutoff (`hidden-cutoff-v1`)
 
@@ -992,14 +1031,14 @@ Delegation uses four scheme ids, together:
 | record | `bound-record-v2` | 17.6, 17.7: `bound-record-v1` plus delegation chains and the delegation record |
 | tally | `prio3-bound-v2` | 17.8: `prio3-bound-v1` plus parts in `C_sel` and the selection receipt's new statement |
 
-A stage declares all four, or none of them. Stages under `bound-record-v1` and `prio3-bound-v1` stay valid and are
+A stage declares all four, or none of them; its tally may be `prio3-bound-sha256-v2` (15.13). Stages under `bound-record-v1` and `prio3-bound-v1` stay valid and are
 read as before; a part never counts in them.
 
 ### 17.1 The manifest
 
 A stage under `standing-v1` declares `schemes` `{ "record": "bound-record-v2", "tally": "prio3-bound-v2", "cutoff":
-"hidden-cutoff-v1", "disclosure": "sdc-kl-v1", "delegation": "standing-v1", "stance": "stance-v1" }` and everything 15.11
-requires, plus:
+"hidden-cutoff-v1", "disclosure": "sdc-kl-v1", "delegation": "standing-v1", "stance": "stance-v1" }`, or `prio3-bound-sha256-v2` as its
+`tally` (15.13), and everything 15.11 requires, plus:
 - `topics`: the policy topics the stage is about, as a sorted array of distinct topic ids (`^[a-z0-9][a-z0-9-]{0,31}$`), at
   most 16. Every stage of a bill (one `billKey`) MUST repeat the `topics` of the bill's first manifest under this scheme.
   Topics are the publisher's call, public from the manifest on; the tagging rule and the way to contest a tag are published
@@ -1409,6 +1448,10 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 19 (2026-12-28):** the tally with SHA-256 as Prio3's hash (15.13): schemes `prio3-bound-sha256-v1` and `-v2`, for new stages. Stages
+  under `prio3-bound-v1` and `-v2` keep their hash and their rules. A `tally` entry's `scheme` is its stage's own, which 17.8's stages
+  couldn't say before. The `aggregation` journal (15.12) names each stage's tally scheme beside its beacon; no receipt exists yet.
 
 - **Draft 18 (2026-12-28):** what the count's receipts state (15.12): the `aggregation` and `publish` journals. A's own checks and
   sums move from the `selection` receipt to a second `aggregation` receipt, so a counted stage has four, and so does one below k. No stage has published a

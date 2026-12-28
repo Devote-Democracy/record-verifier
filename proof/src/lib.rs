@@ -10,7 +10,7 @@ pub mod plan;
 pub mod prio3;
 pub mod publish;
 pub mod rules;
-mod xof;
+pub mod xof;
 
 use sha2::{Digest, Sha256};
 

@@ -1,13 +1,17 @@
-//! How long one aggregator's half takes outside a prover, for a stage's plan: `cost <plan.json> [ballots]
-//! [out-dir]`. It is the measure of the work a proof repeats, not of the proof. With `out-dir` it also writes each half's input there,
+//! How long one aggregator's half takes outside a prover, for a stage's plan: `cost <plan.json> <tally scheme>
+//! [ballots] [out-dir]`. It is the measure of the work a proof repeats, not of the proof. With `out-dir` it also writes each half's input there,
 //! for `../zkvm`.
 
-use count_proof::aggregation::{aggregation, Ballot, Half, HalfTable, Input, Role};
+#[path = "../tests/xof_sha256/mod.rs"]
+mod xof_sha256;
+
+use count_proof::aggregation::{aggregation, Ballot, Half, HalfTable, Input, Role, Stage};
 use count_proof::plan::{chunk_length, Plan};
 use prio::codec::Encode;
-use prio::vdaf::{prio3::Prio3Histogram, Client};
+use prio::vdaf::{xof::XofTurboShake128, Client};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
+use xof_sha256::{Named, XofSha256};
 
 fn sha(parts: &[&[u8]]) -> [u8; 32] {
     let mut h = Sha256::new();
@@ -16,7 +20,14 @@ fn sha(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args().collect();
+    match args.remove(2).as_str() {
+        "prio3-bound-v1" => run::<XofTurboShake128>(args, "prio3-bound-v1"),
+        "prio3-bound-sha256-v1" => run::<XofSha256>(args, "prio3-bound-sha256-v1"),
+        other => panic!("no tally scheme {other}"),
+    }
+}
+fn run<X: Named>(args: Vec<String>, tally: &str) {
     let plan_text = std::fs::read_to_string(&args[1]).unwrap();
     let count: usize = args.get(2).map_or(50, |x| x.parse().unwrap());
     let (plan, _) = Plan::read(&plan_text).unwrap();
@@ -27,7 +38,7 @@ fn main() {
         for t in &plan.tables {
             let n = plan.cells(t);
             let ctx = [&b"devote-record/tally/v1\0"[..], b"7\0", t.id.as_bytes()].concat();
-            let (public, inputs) = Prio3Histogram::new_histogram(2, n, chunk_length(n)).unwrap().shard(&ctx, &(i % n), &nonce).unwrap();
+            let (public, inputs) = X::library(n, chunk_length(n)).shard(&ctx, &(i % n), &nonce).unwrap();
             let public_share = public.get_encoded().unwrap();
             let [x, y] =
                 [0, 1].map(|r| HalfTable { nonce: nonce.into(), public_share: public_share.clone(), input_share: inputs[r].get_encoded().unwrap() });
@@ -46,7 +57,14 @@ fn main() {
     for (role, i) in [(Role::A, 0), (Role::B, 1)] {
         halves[i].sort_by_key(|b| b.digest);
         let other = vec![0; count * plan.tables.len()];
-        let input = Input { role, manifest: 7, plan: plan_text.clone(), beacons: [(7, [5; 32])].into(), ballots: halves[i].clone(), other };
+        let input = Input {
+            role,
+            manifest: 7,
+            plan: plan_text.clone(),
+            stages: [(7, Stage { beacon: [5; 32], tally: tally.into() })].into(),
+            ballots: halves[i].clone(),
+            other,
+        };
         if let Some(dir) = args.get(3) {
             std::fs::write(format!("{dir}/{}-{count}.bin", if i == 0 { "a" } else { "b" }), postcard::to_stdvec(&input).unwrap()).unwrap();
         }

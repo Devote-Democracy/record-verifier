@@ -5,6 +5,7 @@ use crate::field::F;
 use crate::json::{n, obj, s};
 use crate::plan::{chunk_length, Plan};
 use crate::prio3::{write, Histogram, Mine};
+use crate::xof::Hash;
 use crate::{domain, ensure, hash, hex, unhex, Result};
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
@@ -42,14 +43,20 @@ pub struct Ballot {
     pub digest: [u8; 32],
     pub half: Option<Half>,
 }
+/// A stage ballots were cast in: its beacon and its tally scheme, from its own entries on the record.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Stage {
+    pub beacon: [u8; 32],
+    pub tally: String,
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
     pub role: Role,
     pub manifest: u64,
     /// The plan's canonical JSON.
     pub plan: String,
-    /// The beacon of the stage, and of every stage a ballot was cast in.
-    pub beacons: BTreeMap<u64, [u8; 32]>,
+    /// The stage, and every stage a ballot was cast in.
+    pub stages: BTreeMap<u64, Stage>,
     /// In C_sel order: by digest.
     pub ballots: Vec<Ballot>,
     /// The other aggregator's verifier list.
@@ -62,8 +69,11 @@ struct Tab {
     vdaf: Histogram,
     agg: Vec<F>,
 }
-/// A ballot's keys for one table: the verify key and the context, which only depend on the stage it was cast in.
-type StageKeys = Vec<([u8; 32], Vec<u8>)>;
+/// What a ballot's check takes from the stage it was cast in: the hash, and the verify key and context for each table.
+struct StageKeys {
+    hash: Hash,
+    tables: Vec<([u8; 32], Vec<u8>)>,
+}
 
 /// The statement. Its journal is `AggregationJournal` of `src/proofs.ts`.
 pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
@@ -76,7 +86,7 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
             Tab { id: t.id.clone(), vdaf: Histogram::new(n, chunk_length(n)), agg: vec![F::ZERO; n] }
         })
         .collect::<Vec<_>>();
-    let keys: BTreeMap<u64, StageKeys> = input.beacons.iter().map(|(stage, b)| (*stage, stage_keys(*stage, b, &tabs))).collect();
+    let keys = input.stages.iter().map(|(n, s)| Ok((*n, stage_keys(*n, s, &tabs)?))).collect::<Result<BTreeMap<u64, StageKeys>>>()?;
 
     let mut used = BTreeSet::from([input.manifest]);
     let mut csel = Sha256::new();
@@ -91,7 +101,7 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
         csel.update(if i == 0 { "[" } else { "," });
         csel.update(format!("{{\"ballot\":\"{}\",\"stage\":{}}}", hex(&b.digest), b.stage));
         used.insert(b.stage);
-        let keys = keys.get(&b.stage).ok_or("a ballot's stage has no beacon")?;
+        let keys = keys.get(&b.stage).ok_or("a ballot's stage isn't given")?;
 
         let held = holding(input.role, &tabs, b)?;
         if matches!(held, Holding::Missing) {
@@ -131,7 +141,7 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
     }
     csel.update(if input.ballots.is_empty() { "[]" } else { "]" });
     ensure(other.is_empty(), "the other aggregator's list is too long")?;
-    ensure(input.beacons.keys().copied().collect::<BTreeSet<_>>() == used, "a beacon is missing, or for a stage nothing was cast in")?;
+    ensure(input.stages.keys().copied().collect::<BTreeSet<_>>() == used, "a stage is missing, or nothing was cast in it")?;
 
     let (other_name, agg_name, role) = match input.role {
         Role::A => ("verify-b", "agg-a", "a"),
@@ -139,7 +149,6 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
     };
     let journal = obj([
         ("agg", obj(tabs.iter().map(|t| (t.id.clone(), s(agg_hash(agg_name, &t.id, &write(&t.agg))))))),
-        ("beacons", obj(input.beacons.iter().map(|(k, b)| (k.to_string(), s(hex(b)))))),
         ("count", n(input.ballots.len())),
         ("csel", s(hex(&csel.finalize()))),
         ("manifest", n(input.manifest as usize)),
@@ -148,6 +157,7 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
         ("own", s(hex(&own.finalize()))),
         ("plan", s(plan_hash)),
         ("role", s(role)),
+        ("stages", obj(input.stages.iter().map(|(k, x)| (k.to_string(), obj([("beacon", s(hex(&x.beacon))), ("tally", s(x.tally.clone()))]))))),
         ("statement", s("aggregation")),
         ("v", n(1)),
         ("valid", n(valid)),
@@ -160,15 +170,18 @@ pub(crate) fn agg_hash(name: &str, table: &str, encoded: &[u8]) -> String {
     hex(&hash(name, &[table.as_bytes(), &[0], encoded]))
 }
 
-fn stage_keys(stage: u64, beacon: &[u8; 32], tabs: &[Tab]) -> StageKeys {
+fn stage_keys(stage: u64, Stage { beacon, tally }: &Stage, tabs: &[Tab]) -> Result<StageKeys> {
+    let hash = Hash::of(tally).ok_or("a stage's tally scheme isn't known")?;
     let with = |name: &str, t: &Tab| [&domain(name)[..], stage.to_string().as_bytes(), &[0], t.id.as_bytes()].concat();
-    tabs.iter()
+    let tables = tabs
+        .iter()
         .map(|t| {
             let mut vk = [0u8; 32];
             Hkdf::<Sha256>::new(None, beacon).expand(&with("verify-key", t), &mut vk).expect("32 bytes is a valid length");
             (vk, with("tally", t))
         })
-        .collect()
+        .collect();
+    Ok(StageKeys { hash, tables })
 }
 
 enum Holding<'a> {
@@ -213,9 +226,11 @@ fn shares_of(commitments: &[u8], role: Role, tabs: &[Tab]) -> Option<Vec<Vec<u8>
 fn verify_init(role: Role, tabs: &[Tab], keys: &StageKeys, half: &Half) -> Option<Vec<Mine>> {
     let id = if role == Role::A { 0 } else { 1 };
     tabs.iter()
-        .zip(keys)
+        .zip(&keys.tables)
         .zip(&half.tables)
-        .map(|((t, (vk, ctx)), h)| t.vdaf.verify_init(id, vk, ctx, h.nonce[..].try_into().ok()?, h.public_share[..].try_into().ok()?, &h.input_share))
+        .map(|((t, (vk, ctx)), h)| {
+            t.vdaf.verify_init(keys.hash, id, vk, ctx, h.nonce[..].try_into().ok()?, h.public_share[..].try_into().ok()?, &h.input_share)
+        })
         .collect()
 }
 

@@ -1,16 +1,20 @@
 import { concat, equalBytes } from '../bytes.ts'
 import { ENCODED_SIZE, decodeVec, encodeVec, vecAdd, vecSub, zeros, type F } from './field.ts'
 import { HistogramFlp } from './flp.ts'
-import { SEED_SIZE, Xof, formatDst } from './xof.ts'
+import { SEED_SIZE, Xof, formatDst, type XofName } from './xof.ts'
 
 /**
  * Prio3Histogram of draft-irtf-cfrg-vdaf-22 (sections 7.2 and 7.4.4): Field128, XofTurboShake128, one
  * proof, joint randomness. Sharding, verification, aggregation and unsharding follow 7.2.1 to 7.2.5, and
  * every message is encoded as in 7.2.7. Aggregator 0 is the Leader (full vectors), the others Helpers
  * (one seed each).
+ *
+ * With `xof = 'sha256'` every hash is XofSha256 (SPEC.md 15.13) and the algorithm id is one of the draft's private ones; nothing
+ * else differs.
  */
 
 export const PRIO3_HISTOGRAM_ID = 0x00000004
+export const PRIO3_HISTOGRAM_SHA256_ID = 0xffff0004
 export const NONCE_SIZE = 16
 export const VERIFY_KEY_SIZE = SEED_SIZE
 const PROOFS = 1
@@ -31,12 +35,14 @@ export type VerifyState = { outShare: F[]; correctedJointRandSeed: Uint8Array }
 export class Prio3Histogram {
   readonly flp: HistogramFlp
   readonly shares: number
+  readonly xof: XofName
   readonly RAND_SIZE: number
 
-  constructor(length: number, chunkLength: number, shares = 2) {
+  constructor(length: number, chunkLength: number, shares = 2, xof: XofName = 'turboshake128') {
     if (!Number.isInteger(shares) || shares < 2 || shares > 255) throw new RangeError('SHARES must be in [2, 256)')
     this.flp = new HistogramFlp(length, chunkLength)
     this.shares = shares
+    this.xof = xof
     this.RAND_SIZE = 2 * SEED_SIZE * shares
   }
 
@@ -54,36 +60,36 @@ export class Prio3Histogram {
   }
 
   private dst(usage: number, ctx: Uint8Array): Uint8Array {
-    return concat(formatDst(0, PRIO3_HISTOGRAM_ID, usage), ctx)
+    return concat(formatDst(0, this.xof === 'sha256' ? PRIO3_HISTOGRAM_SHA256_ID : PRIO3_HISTOGRAM_ID, usage), ctx)
   }
 
   private helperMeasShare(ctx: Uint8Array, aggId: number, share: Uint8Array): F[] {
-    return Xof.expandIntoVec(share, this.dst(USAGE_MEAS_SHARE, ctx), byte(aggId), this.flp.MEAS_LEN)
+    return Xof.expandIntoVec(this.xof, share, this.dst(USAGE_MEAS_SHARE, ctx), byte(aggId), this.flp.MEAS_LEN)
   }
 
   private helperProofsShare(ctx: Uint8Array, aggId: number, share: Uint8Array): F[] {
-    return Xof.expandIntoVec(share, this.dst(USAGE_PROOF_SHARE, ctx), concat(byte(PROOFS), byte(aggId)), this.flp.PROOF_LEN * PROOFS)
+    return Xof.expandIntoVec(this.xof, share, this.dst(USAGE_PROOF_SHARE, ctx), concat(byte(PROOFS), byte(aggId)), this.flp.PROOF_LEN * PROOFS)
   }
 
   private proveRands(ctx: Uint8Array, proveSeed: Uint8Array): F[] {
-    return Xof.expandIntoVec(proveSeed, this.dst(USAGE_PROVE_RANDOMNESS, ctx), byte(PROOFS), this.flp.PROVE_RAND_LEN * PROOFS)
+    return Xof.expandIntoVec(this.xof, proveSeed, this.dst(USAGE_PROVE_RANDOMNESS, ctx), byte(PROOFS), this.flp.PROVE_RAND_LEN * PROOFS)
   }
 
   private queryRands(verifyKey: Uint8Array, ctx: Uint8Array, nonce: Uint8Array): F[] {
-    return Xof.expandIntoVec(verifyKey, this.dst(USAGE_QUERY_RANDOMNESS, ctx), concat(byte(PROOFS), nonce), this.flp.QUERY_RAND_LEN * PROOFS)
+    return Xof.expandIntoVec(this.xof, verifyKey, this.dst(USAGE_QUERY_RANDOMNESS, ctx), concat(byte(PROOFS), nonce), this.flp.QUERY_RAND_LEN * PROOFS)
   }
 
   private jointRandPart(ctx: Uint8Array, aggId: number, blind: Uint8Array, measShare: F[], nonce: Uint8Array): Uint8Array {
-    return Xof.deriveSeed(blind, this.dst(USAGE_JOINT_RAND_PART, ctx), concat(byte(aggId), nonce, encodeVec(measShare)))
+    return Xof.deriveSeed(this.xof, blind, this.dst(USAGE_JOINT_RAND_PART, ctx), concat(byte(aggId), nonce, encodeVec(measShare)))
   }
 
   /** joint_rand_seed (7.2.6): the seed every aggregator's joint randomness comes from. */
   jointRandSeed(ctx: Uint8Array, parts: Uint8Array[]): Uint8Array {
-    return Xof.deriveSeed(new Uint8Array(SEED_SIZE), this.dst(USAGE_JOINT_RAND_SEED, ctx), concat(...parts))
+    return Xof.deriveSeed(this.xof, new Uint8Array(SEED_SIZE), this.dst(USAGE_JOINT_RAND_SEED, ctx), concat(...parts))
   }
 
   private jointRands(ctx: Uint8Array, seed: Uint8Array): F[] {
-    return Xof.expandIntoVec(seed, this.dst(USAGE_JOINT_RANDOMNESS, ctx), byte(PROOFS), this.flp.JOINT_RAND_LEN * PROOFS)
+    return Xof.expandIntoVec(this.xof, seed, this.dst(USAGE_JOINT_RANDOMNESS, ctx), byte(PROOFS), this.flp.JOINT_RAND_LEN * PROOFS)
   }
 
   /**

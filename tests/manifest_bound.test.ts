@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Envelope } from '../src/envelope.ts'
 import { validateEnvelope } from '../src/envelope.ts'
-import { BOUND_SCHEMES, DELEG_SCHEMES, GB_LADDERS, checkBoundManifest } from '../src/manifest_bound.ts'
+import { BOUND_SCHEMES, BOUND_SCHEMES_SHA256, DELEG_SCHEMES, DELEG_SCHEMES_SHA256, GB_LADDERS, checkBoundManifest } from '../src/manifest_bound.ts'
 import { checkDelegationManifest, planKey } from '../src/deleg.ts'
 import { blobSize } from '../src/intake.ts'
 import { tablePlanOf } from '../src/tally.ts'
@@ -107,4 +107,14 @@ test('approved app builds: the list and its scheme come together (section 20)', 
   assert.ok(checkBoundManifest(manifest({}, on)).some((p) => /builds lists/.test(p)))
   assert.ok(checkBoundManifest(manifest({ builds: [3] })).some((p) => /needs schemes\.builds/.test(p)))
   assert.equal(validateEnvelope(manifest({ builds: [] }, on)).ok, false)
+})
+
+test('either hash: a stage names one tally scheme, of the kind its record scheme needs', () => {
+  assert.deepEqual(checkBoundManifest(manifest({}, BOUND_SCHEMES_SHA256)), [])
+  assert.ok(validateEnvelope(manifest({}, BOUND_SCHEMES_SHA256)).ok)
+  assert.equal(tablePlanOf(manifest({}, BOUND_SCHEMES_SHA256))!.tally, 'prio3-bound-sha256-v1')
+  assert.equal(tablePlanOf(manifest())!.tally, 'prio3-bound-v1')
+  for (const tally of ['prio3-bound-sha256-v2', 'prio3-bound-v3', undefined]) assert.match(checkBoundManifest(manifest({}, { ...BOUND_SCHEMES, tally })).join(), /schemes\.tally must be prio3-bound-v1 or prio3-bound-sha256-v1/)
+  assert.equal(tablePlanOf(manifest({}, { ...BOUND_SCHEMES, tally: 'prio3-bound-v3' })), null, 'an unknown scheme has no plan to shard or count with')
+  assert.ok(checkBoundManifest(manifest({}, { ...DELEG_SCHEMES_SHA256, tally: 'prio3-bound-sha256-v1' })).some((p) => /must be prio3-bound-v2 or prio3-bound-sha256-v2/.test(p)))
 })

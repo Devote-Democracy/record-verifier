@@ -33,10 +33,10 @@ export { readLog, readLogFrom, compareCopy, LogRewritten, httpFetcher, parseEntr
 export const LOG_ORIGIN = 'record.devotedemocracy.com/log/v1'
 
 export {
-  TALLY_SCHEME, UNSTATED, MAX_TABLE_CELLS, DEFAULT_MAX_WITHHELD_SHARE, tablePlanOf, disclosureOf, checkTablePlan, samePlan, tableLength, tableVdaf, measurementIndex,
+  TALLY_SCHEME, TALLY_SCHEME_SHA256, TALLY_SCHEMES, isTallyScheme, UNSTATED, MAX_TABLE_CELLS, DEFAULT_MAX_WITHHELD_SHARE, tablePlanOf, disclosureOf, checkTablePlan, samePlan, tableLength, tableVdaf, measurementIndex,
   tableCtx, shareHash, shardBallot, castShares, checkHalf, recordShares, verifyKey, cselHash, sortSelected, verifierList, verifierListHash, parseVerifierList,
   finishRole, aggShareHash, groupPasses, publishTally, checkTallyBody, checkTallyStage,
-  type TableFieldLevel, type TableSpec, type TablePlan, type DisclosureParams, type BallotValues, type TableShares, type HalfTable, type Selected, type RoleInit,
+  type TableFieldLevel, type TableSpec, type TablePlan, type DisclosureParams, type BallotValues, type TableShares, type HalfTable, type Selected, type RoleInit, type CastStage, type TallyScheme,
   type Counts, type PublishedTable, type DisclosureReport, type TallyResult, type TallyReceipt, type TallyCommitments, type TallyBody,
 } from './tally.ts'
 export {
@@ -50,14 +50,15 @@ export {
   intakeReceiptPayload, blobHash, intakeKeyId, verifyIntakeReceipt, sealedReleaseSize,
   type SealedWire, type IntakeBlob, type IntakeReceipt,
 } from './intake.ts'
-export { Prio3Histogram, chunkLengthFor, PRIO3_HISTOGRAM_ID, NONCE_SIZE, VERIFY_KEY_SIZE, type VerifyState } from './prio3/prio3.ts'
+export { Prio3Histogram, chunkLengthFor, PRIO3_HISTOGRAM_ID, PRIO3_HISTOGRAM_SHA256_ID, NONCE_SIZE, VERIFY_KEY_SIZE, type VerifyState } from './prio3/prio3.ts'
 export { turboShake128 } from './prio3/keccak.ts'
+export { Xof, type XofName } from './prio3/xof.ts'
 export {
   CUTOFF_SCHEME, CUTOFF_WINDOW_SECONDS, CUTOFF_WINDOW_HOURS, cutoffHour, cutoffHoursBeforeLast, DRAND_QUICKNET, BITCOIN_DEPTH, closesAtSeconds, drandRoundAt, drandRoundTime, cutoffBeacon, cutoffSeconds,
   buildCutoff, checkCutoff, cutoffAtMs, type CutoffBody,
 } from './cutoff.ts'
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, DEFAULT_ETH_RPC, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
-export { BOUND_SCHEMES, DELEG_SCHEMES, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type ReleaseKeys, type StageRoles } from './manifest_bound.ts'
+export { BOUND_SCHEMES, BOUND_SCHEMES_SHA256, DELEG_SCHEMES, DELEG_SCHEMES_SHA256, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type ReleaseKeys, type StageRoles } from './manifest_bound.ts'
 export {
   RELEASE_SCHEME, RELEASE_SEAL_SIZE, RELEASE_ANSWER_SIZE, RELEASE_MAX_DAYS, RELEASE_SEAL_DAYS, RELEASE_HOLD_MIN_DAYS, RELEASE_HOLD_MAX_DAYS, releaseClaim, heldClaim, releaseSealInfo, releaseId, encodeReleaseSeal, parseReleaseSeal,
   clampRelease, releasable, dayOf, dayMs, releaseRequest, parseReleaseRequest, releaseAnswer, parseReleaseAnswer, sealRecord, openRecord,

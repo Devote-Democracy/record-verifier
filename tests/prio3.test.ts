@@ -3,9 +3,11 @@
 // against RFC 9861 and the draft's XofTurboShake128 vector.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
-import { fromHex, toHex } from '../src/bytes.ts'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { concat, fromHex, toHex } from '../src/bytes.ts'
+import { sha256 } from '../src/hash.ts'
 import { turboShake128 } from '../src/prio3/keccak.ts'
+import { sha256Sync } from '../src/prio3/sha256.ts'
 import { Xof } from '../src/prio3/xof.ts'
 import { decodeVec, encodeVec } from '../src/prio3/field.ts'
 import { Prio3Histogram, chunkLengthFor, type VerifyState } from '../src/prio3/prio3.ts'
@@ -28,8 +30,33 @@ test('TurboSHAKE128 matches RFC 9861', () => {
 test('XofTurboShake128 matches the draft vector', () => {
   const v = load('XofTurboShake128.json')
   const seed = fromHex(v.seed), dst = fromHex(v.dst), binder = fromHex(v.binder)
-  assert.equal(toHex(Xof.deriveSeed(seed, dst, binder)), v.derived_seed)
-  assert.equal(toHex(encodeVec(Xof.expandIntoVec(seed, dst, binder, v.length))), v.expanded_vec_field128)
+  assert.equal(toHex(Xof.deriveSeed('turboshake128', seed, dst, binder)), v.derived_seed)
+  assert.equal(toHex(encodeVec(Xof.expandIntoVec('turboshake128', seed, dst, binder, v.length))), v.expanded_vec_field128)
+})
+
+test('the synchronous SHA-256 is WebCrypto\'s, at every length around a block and for a long input', async () => {
+  const data = Uint8Array.from({ length: 40_000 }, (_, i) => (i * 131 + (i >> 8)) & 0xff)
+  for (const n of [...Array.from({ length: 200 }, (_, i) => i), 33_000, 40_000]) assert.equal(toHex(sha256Sync(data.subarray(0, n))), toHex(await sha256(data.subarray(0, n))), `${n} bytes`)
+})
+
+test('XofSha256 is what SPEC.md 15.13 writes down, and matches its vector', async () => {
+  const seed = Uint8Array.from({ length: 32 }, (_, i) => i), dst = fromHex('646f6d61696e'), binder = fromHex('62696e64657220737472696e67')
+  // the definition again, from WebCrypto and nothing of src/prio3
+  const message = concat(new Uint8Array([dst.length, 0]), dst, new Uint8Array([32]), seed, binder)
+  const root = await sha256(concat(new Uint8Array(64), message))
+  const blocks = await Promise.all(Array.from({ length: 80 }, (_, i) => sha256(concat(root, new Uint8Array([0, 0, 0, i])))))
+  const out = concat(...blocks)
+  const xof = new Xof('sha256', seed, dst, binder)
+  assert.equal(toHex(concat(xof.next(5), xof.next(100), xof.next(0), xof.next(out.length - 105))), toHex(out), 'read in any pieces')
+  const url = new URL('./vectors/xof-sha256.json', import.meta.url)
+  const v = {
+    note: 'XofSha256 (SPEC.md 15.13), in the shape of the draft\'s XofTurboShake128 vector.',
+    seed: toHex(seed), dst: toHex(dst), binder: toHex(binder), length: 40,
+    derived_seed: toHex(Xof.deriveSeed('sha256', seed, dst, binder)), expanded_vec_field128: toHex(encodeVec(Xof.expandIntoVec('sha256', seed, dst, binder, 40))),
+  }
+  assert.equal(v.derived_seed, toHex(out.slice(0, 32)))
+  if (process.env.UPDATE_VECTORS) writeFileSync(url, `${JSON.stringify(v, null, 2)}\n`)
+  assert.deepEqual(v, JSON.parse(readFileSync(url, 'utf8')))
 })
 
 type Vector = {

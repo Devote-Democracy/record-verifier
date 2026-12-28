@@ -12,6 +12,7 @@ import { castShares, type TablePlan } from '../src/tally.ts'
 
 const M = 7
 const plan: TablePlan = {
+  tally: 'prio3-bound-sha256-v2',
   choices: ['aye', 'no', 'abstain'],
   tableFields: { area: [{ level: 'constituency', values: ['C1', 'C2', 'C3'], parents: [0, 0, 0] }, { level: 'nation', values: ['N1'] }] },
   tables: [{ id: 'totals', fields: [] }, { id: 'area', fields: ['area'] }],

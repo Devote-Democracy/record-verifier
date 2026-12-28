@@ -9,12 +9,15 @@ import { canonicalize } from '../src/canonical.ts'
 import { add, decodeVec, encodeVec, ENCODED_SIZE } from '../src/prio3/field.ts'
 import { expectedJournals, journalBytes, resultHash } from '../src/proofs.ts'
 import {
-  TALLY_SCHEME, aggShareHash, checkHalf, finishRole, publishTally, shardBallot, shareHash, tableCtx, tableVdaf, cselHash, verifierList,
-  type DisclosureParams, type HalfTable, type Selected, type TablePlan, type TallyBody,
+  aggShareHash, checkHalf, finishRole, publishTally, shardBallot, shareHash, tableCtx, tableVdaf, cselHash, verifierList,
+  type DisclosureParams, type HalfTable, type Selected, type TablePlan, type TallyBody, type TallyScheme,
 } from '../src/tally.ts'
 
 const M0 = 3, M = 7
+/** The stage has the newer hash, and the earlier one its carried ballots were cast in the older. */
+const TALLY: Record<number, TallyScheme> = { [M0]: 'prio3-bound-v1', [M]: 'prio3-bound-sha256-v1' }
 const plan: TablePlan = {
+  tally: TALLY[M]!,
   choices: ['aye', 'no', 'abstain'],
   tableFields: { area: [
     { level: 'constituency', values: ['C1', 'C2', 'C3', 'C4', 'C5', 'C6'], parents: [0, 0, 0, 1, 1, 1] },
@@ -36,7 +39,7 @@ async function seal(stage: number, commitments: Cast['commitments'], a: Half, b:
   return { stage, commitments: c, ballot: await ballotDigest(c), a, b }
 }
 async function cast(stage: number, choice: string, area?: string): Promise<Cast> {
-  const s = await shardBallot(plan, stage, seed(), choice, { choice: { value: choice }, ...(area ? { area: { constituency: area } } : {}) })
+  const s = await shardBallot({ ...plan, tally: TALLY[stage]! }, stage, seed(), choice, { choice: { value: choice }, ...(area ? { area: { constituency: area } } : {}) })
   const half = (r: 'a' | 'b') => Object.fromEntries(Object.entries(s.tables).map(([t, x]) => [t, { nonce: x.nonce, publicShare: x.publicShare, inputShare: x[r] }]))
   return seal(stage, { choice: { value: 'c0'.repeat(32) } }, half('a'), half('b'))
 }
@@ -77,8 +80,8 @@ async function stage() {
     const half = r === 'b' && c === lost ? null : c[r]
     return { stage: c.stage, ballot: c.ballot, half: half && (await checkHalf(plan, r, c.commitments.shares, half)) ? half : null }
   }))
-  const beacons = (s: number) => BEACON[s]!
-  const A = await verifierList(plan, 'a', await sel('a'), beacons), B = await verifierList(plan, 'b', await sel('b'), beacons)
+  const stages = (s: number) => ({ beacon: BEACON[s]!, tally: TALLY[s]! })
+  const A = await verifierList(plan, 'a', await sel('a'), stages), B = await verifierList(plan, 'b', await sel('b'), stages)
   const fa = finishRole(plan, 'a', A, B.list), fb = finishRole(plan, 'b', B, A.list)
   assert.deepEqual(fa.valid, fb.valid)
   const valid = fa.valid.filter(Boolean).length, invalid = all.length - valid
@@ -88,7 +91,8 @@ async function stage() {
   return { all, lost, A, B, fa, fb, valid, invalid, commitments }
 }
 
-const beaconHex = { [String(M)]: toHex(BEACON[M]!), [String(M0)]: toHex(BEACON[M0]!) }
+const STAGES = Object.fromEntries([M, M0].map((s) => [String(s), { beacon: toHex(BEACON[s]!), tally: TALLY[s]! }]))
+const bodyOf = ({ choices, tableFields, tables }: TablePlan) => ({ choices, tableFields, tables })
 const DISCLOSURES: DisclosureParams[] = [
   { k: 3, l: 2, minChoiceSupport: 1, maxWithheldShare: 0.1 },
   { k: 3, l: 2, minChoiceSupport: 1, maxWithheldShare: 1 },
@@ -104,14 +108,14 @@ async function vectors() {
   let aggregation
   for (const p of DISCLOSURES) {
     const result = publishTally(plan, p, s, s.fa.agg, s.fb.agg)
-    const body: TallyBody = { ...result, manifest: M, scheme: TALLY_SCHEME, beacon: beaconHex[String(M)]!, commitments: s.commitments, receipts: [] }
-    const j = await expectedJournals(plan, p, body, beaconHex, { a: 0, b: 1 })
+    const body: TallyBody = { ...result, manifest: M, scheme: plan.tally, beacon: toHex(BEACON[M]!), commitments: s.commitments, receipts: [] }
+    const j = await expectedJournals(plan, p, body, STAGES, { a: 0, b: 1 })
     publish.push({ disclosure: p, result: canonicalize(result), journal: new TextDecoder().decode(journalBytes(j.publish)) })
     aggregation = { a: new TextDecoder().decode(journalBytes(j.a)), b: new TextDecoder().decode(journalBytes(j.b)) }
   }
   return {
     note: 'The count\'s proof statements (SPEC.md 15.12). Written by tests/proofs.test.ts (WRITE_VECTORS=1); read by proof/ in Rust.',
-    manifest: M, plan: canonicalize(plan), beacons: beaconHex,
+    manifest: M, plan: canonicalize(bodyOf(plan)), stages: STAGES,
     ballots: s.all.map((c) => ({ stage: c.stage, ballot: c.ballot, commitments: canonicalize(c.commitments), a: wire(c.a), b: c === s.lost ? null : wire(c.b) })),
     lists: { a: toHex(s.A.list), b: toHex(s.B.list) }, valid: s.valid, invalid: s.invalid,
     ta: enc(s.fa.agg), tb: enc(s.fb.agg), aggregation, publish,
@@ -132,9 +136,9 @@ test('vectors: the scripted stage gives the published journals', async () => {
 test('a journal is the stage\'s own: any other number, table, beacon or list gives other bytes', async () => {
   const s = await stage()
   const p = DISCLOSURES[0]!
-  const body: TallyBody = { ...publishTally(plan, p, s, s.fa.agg, s.fb.agg), manifest: M, scheme: TALLY_SCHEME, beacon: beaconHex[String(M)]!, commitments: s.commitments, receipts: [] }
+  const body: TallyBody = { ...publishTally(plan, p, s, s.fa.agg, s.fb.agg), manifest: M, scheme: plan.tally, beacon: toHex(BEACON[M]!), commitments: s.commitments, receipts: [] }
   const bytes = async (b: TallyBody, q = p, pl = plan, m = { a: 0, b: 1 }) => {
-    const j = await expectedJournals(pl, q, b, beaconHex, m)
+    const j = await expectedJournals(pl, q, b, STAGES, m)
     return [j.a, j.b, j.publish].map((x) => new TextDecoder().decode(journalBytes(x)))
   }
   const [a, b, pub] = await bytes(body)
@@ -148,5 +152,5 @@ test('a journal is the stage\'s own: any other number, table, beacon or list giv
   // the receipts and the scheme aren't numbers: they don't change the result
   assert.equal(await resultHash({ ...body, receipts: [{ role: 'publish', imageId: '', uri: '', sha256: '' }] } as TallyBody), await resultHash(body))
   await assert.rejects(bytes(body, p, plan, { a: 0, b: 7 }), /more ballots missing/)
-  await assert.rejects(expectedJournals(plan, p, { ...body, commitments: undefined } as TallyBody, beaconHex, { a: 0, b: 0 }), /only a counted/)
+  await assert.rejects(expectedJournals(plan, p, { ...body, commitments: undefined } as TallyBody, STAGES, { a: 0, b: 0 }), /only a counted/)
 })

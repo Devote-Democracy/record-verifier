@@ -228,7 +228,7 @@ export type RecordCheck = { verdict: RecordVerdict; pass: boolean; ballots: numb
 /**
  * Checks a voter's record. `chainKey` MUST come from the reader's own key material (the label
  * secret), never from the record or from the app being checked. `deviceEpoch` is the reading
- * device's key epoch, if it knows it. `plan` is the stage's table plan when its tally is `prio3-bound-v1`
+ * device's key epoch, if it knows it. `plan` is the stage's table plan (`tablePlanOf`), which names its tally scheme
  * (SPEC.md section 15): the reader then re-shards the ballot from the record's shareSeed, so a phone that sent
  * shares of anything but the record's values fails. Throws if the shard doesn't verify: no answer is possible then.
  */

@@ -1,0 +1,107 @@
+{
+  "note": "prio3-bound-sha256-v1 vectors (SPEC.md section 15), Prio3Histogram of draft-irtf-cfrg-vdaf-22 with XofSha256 (15.13). Regenerate with UPDATE_VECTORS=1 npm test.",
+  "manifest": 7,
+  "plan": {
+    "choices": [
+      "aye",
+      "no",
+      "abstain"
+    ],
+    "tableFields": {
+      "area": [
+        {
+          "level": "constituency",
+          "values": [
+            "C1",
+            "C2",
+            "C3",
+            "C4",
+            "C5",
+            "C6"
+          ],
+          "parents": [
+            0,
+            0,
+            0,
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "level": "region",
+          "values": [
+            "R1",
+            "R2"
+          ],
+          "parents": [
+            0,
+            0
+          ]
+        },
+        {
+          "level": "nation",
+          "values": [
+            "N1"
+          ]
+        }
+      ]
+    },
+    "tables": [
+      {
+        "id": "totals",
+        "fields": []
+      },
+      {
+        "id": "area",
+        "fields": [
+          "area"
+        ]
+      }
+    ]
+  },
+  "shareSeed": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo",
+  "values": {
+    "choice": {
+      "value": "no"
+    },
+    "area": {
+      "constituency": "C4"
+    }
+  },
+  "beacon": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+  "shares": {
+    "totals": "f538a16ef865ce973a8a75cf2147a900b58cb533bdc59881ad473c7715d50fa165beee5f6077923795332aeed67c1ca53e5349eab9e5742d7a4d2a94251f4fc6",
+    "area": "942deb8113301b0d83b735ae4fc05b3b559e2c11a64a8329c72deb5dd73887815f228ff3085e6d2b16d5e67fe46fb77c5ecef6fb1f36fdb8a9b1186a656c8150"
+  },
+  "tables": {
+    "totals": {
+      "length": 3,
+      "chunkLength": 2,
+      "measurement": 1,
+      "ctx": "6465766f74652d7265636f72642f74616c6c792f7631003700746f74616c73",
+      "nonce": "d2e4d42bb2b4f9bf4972ccfd79f23e3a",
+      "publicShare": "e2232faaf836adfe095b212f33eefa9d3670509df494cb9aeb23f076e67443d0c0411fe213f29f1c398deb97c23eb41c393f871ffaa5766c653c18213057dc31",
+      "inputShareA": "ae26962451a8f1bfb4df2df12bc3ca44a4cd2aacab6da903646b58d1285dbb4cc9863708e55f3931cf4eaf5bed916e640b9eb88141a0e92301560ca3aa349ec79ca2d12e73b6ccc0d8f4f92edd1f9eb157687220034d22030280354967b8ff01f43e16651cea6e7c74f041ecceb9a83a37b42a8bf85bff80ef9ce23d8ec586f1a78e1b76456d8d69148cfc4cf62e448fc6c0ed2c19a6a49e50cb574e9d64280eeede1c8a47cb99e1f041ccc607053437c4653e6b5d66dc376bbb4ffe1448ab35cc166532030b381fa07efe30fb34dff397124352bc6c1a99d9129ee33933a68d41e32a8f3f06a5987ba72ed878eaf7c06ceb9aad1e55bd276d76422dc8e3da9b",
+      "inputShareB": "61374d20b1caba053dda36e7e8c482d6b1449506c2e193581d3d108b02c8b1d9e8a2679d17fd5ae0a46c081ed1c4ed1052ce855f9d62fbaf51dd5f1069eb6a83",
+      "verifyKey": "75418c02e736960ca181504ac7f65cd39e7ee1e6e88b3a3529378c440b3714a8",
+      "verifierShareA": "9444d0eb94430918f0d4a414f0cd97c78fb2075302129a3457701a3d5bfc011f2e80157baf6839a32a10a741eef7a53abe59ff486b1488a32551a4abe21aee470604ea5d43b4590c7299db9eaf0d343da6e9327e5d46c1b4869de8d90fab4e56e2232faaf836adfe095b212f33eefa9d3670509df494cb9aeb23f076e67443d0",
+      "verifierShareB": "6dbb2f146bbcf6e7f32a5beb0f326838d931389ed01a7deb1d074cfd7bc200d7c9d34c74c0dbcac3bbe98b26c09f1e28ad62d1c7eedd6d54ca9bdb7da9f69a00c077cc8f1f53b847aed7d160831a3f203d3fb516c4096ea48659471981b6d324c0411fe213f29f1c398deb97c23eb41c393f871ffaa5766c653c18213057dc31",
+      "verifierMessage": "d41893ae8e3e2fab845bc400040cc0193fa6a4e185147d420039362bbaa97c25"
+    },
+    "area": {
+      "length": 21,
+      "chunkLength": 5,
+      "measurement": 10,
+      "ctx": "6465766f74652d7265636f72642f74616c6c792f763100370061726561",
+      "nonce": "504c5e3aaee05e70ce083f1cd37d18f3",
+      "publicShare": "5b083c504a6f3903cbcddfd857feaf8836e2f60c5899ce53f5ce6ab1d9ce4d80b714433562c4e9d12ffd6a272b8f162601179f9dec406bec6f99cbe862a76e9b",
+      "inputShareA": "b2dc8adfe84cdabb133e7c59b864773b23c4bb35627634f207a4a330921343c9e47da889b3dfbb689bd5f87bdcd49eebbc5b82fbd10a7b06ff6b900d99c02da1f1bab223690616408fb47b39c51df1c6e0922f77cca139a5cf5b0c454c1e8bcd2919bb35bfc4b170cc6144e7bb787b578de1357b146b3f6b120ccf4183bd740e826368c79e045103b6d1a00d5d541214579ab13c881fb276f4c8e0bba3d0ac6c34973a2b9ac267ea6030453dcfc14d688864b3784fab2632a0c802e89cc846eeeab7fb5dcdf6f1869ccba212ba53df0f1d3e72d07fe6a52e308ae795966efec38d38a4cb94773b327d50f3ec7284f6b505fa7628c356a22b59a421a1f23f1798f55dd0155457ef4852cfc142ff724540e07ca6c9050273f89500172115bcc6e2dfde1429fc2e54b8ab5d37930ff38d7716bb8cc0426396fe84969b92ad8a6c64cf3d63f5133b133e5c79d8af85962663a26421fb33d6d6d58b0b9ee38a46612d7cd7be559be16715dbd7fdb28ebe48e777c533bf37a578221dea6f222ab85510888c938b14b97abe85dd86f9e0d8980bc9e4abc832d26230b4d38b6664c6ac868f4e7b304c9594dbd496395930bc49bc10f34736fb72fa223d502f50e631e4f37c0820aaf745df4087104b4e17f235a5cd9d6bc0afe048463044585dd95e62f894cd51ce353665ba1c1363858922ab81d891bf5bf3e8db7baca7a816c2cf4c27653c4ad4f746ce7c532c00b1cbddbb917e8019ebbba9b0b64713a9ecfdab6e305d712a46edcc2592973c7eced33dbad62a9eef073995c014fd57849c98a9f4e316edd0c7d77b37305fe77f3a899810ab4917c81b06e98c48c7b1042ddcdc5db795af8dc99184c85454860baca53b67023a2f64d793601ccb1ce247e5e7868cfe7d40292f3e56b04c8ee1f250de0a1e16530996ad8cea4674714131f5ace9cb58be6a4387c2c3bd78d625b0857e3ac8c6e6594098626e0e038cbc70e26c75327763c67ee39b97155eda0c2a32717c16908a305af3268cc8dd0662669cb1fdff9843950e2f355b37018936495d3b181cfb33225137e2e653f5c2b08d16a8f4484e",
+      "inputShareB": "36073df082defefc761e4f629245623038930d133c0775f20928307d65dc5eae06d480c15e43ff81d952a6fcd78fbf9ce9ad6e0f5acabb0dc8917a30fc695a5b",
+      "verifyKey": "8eebc184e9c2f5d8abf89e58cfb5d3deb5781d90d81d074947f831b11c487684",
+      "verifierShareA": "db67b01412a6a2c7572992918a11f5e0a5b66d9e3f42b764063086fa735f94b4f609e4255ce430ff208589e01c33aa3eb628780f2258532fa31776ec5ad2d7992b45f3faab3a5072743f51dfe5819e0e98680c6caaa42955d911580cad0ad4d1e1d1d37e6ae89e034bdbaceea2b4dd6998976b054e0a24d6ab080dbce73096fd3338547ab1125adc565d887f10d7c046750ddb32c0acbe2c868d7c8840764e01d07a84f98e867c3b66388ac85e7fbd5542e9c969e3caf1d1e8b7dfee0ee1f7a65b083c504a6f3903cbcddfd857feaf8836e2f60c5899ce53f5ce6ab1d9ce4d80",
+      "verifierShareB": "26984febed595d388cd66d6e75ee0a1f92e2ad76858557c5dd195c119246e1d1245f5acf731443d89b0d27208c2cbcb536eea9813cf1cbf8a13d7714303fbb9d92cd3281ca185d5c12d93cb1e615df6a2572bed0bfe1416e9befaf7c73ac8420d1bfbd3967dc06d3effb4072d037b18fe0b351f4af50905dc6aac7e6a37f1c14cb1807834b4302bb9e1107e21aed078505dd44bac938cf77f9f919eb96de42672ab9d8120bfb5ed5b86b637d0980a8cbe8bc44da1031a36c0f2554d24577e5efb714433562c4e9d12ffd6a272b8f162601179f9dec406bec6f99cbe862a76e9b",
+      "verifierMessage": "47e07c562aa8d9f29aa6b5af302ff0dfdbe3471bb382224332d7d6edef55d87c"
+    }
+  }
+}

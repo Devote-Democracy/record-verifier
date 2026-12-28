@@ -2,7 +2,7 @@ import { fromBase64Url } from './bytes.ts'
 import { checkBuildsField } from './builds.ts'
 import { CUTOFF_SCHEME } from './cutoff.ts'
 import type { Envelope } from './envelope.ts'
-import { TALLY_SCHEME, checkTablePlan, tablePlanOf, type TableFieldLevel } from './tally.ts'
+import { TALLY_SCHEME, TALLY_SCHEME_SHA256, checkTablePlan, tablePlanOf, type TableFieldLevel } from './tally.ts'
 
 /**
  * SPEC.md 15.11: a stage's manifest under the bound record. It carries the table plan (15.1) and the keys of the roles the
@@ -13,6 +13,9 @@ import { TALLY_SCHEME, checkTablePlan, tablePlanOf, type TableFieldLevel } from 
 export const BOUND_SCHEMES = { record: 'bound-record-v1', tally: TALLY_SCHEME, cutoff: CUTOFF_SCHEME, disclosure: 'sdc-kl-v1' } as const
 /** A stage with standing delegation (SPEC.md 17.1): all six, together. checkDelegationManifest checks its own fields. */
 export const DELEG_SCHEMES = { record: 'bound-record-v2', tally: 'prio3-bound-v2', cutoff: CUTOFF_SCHEME, disclosure: 'sdc-kl-v1', delegation: 'standing-v1', stance: 'stance-v1' } as const
+/** The same two with SHA-256 as the tally's hash (15.13). A stage has one or the other; a bill's stages may differ. */
+export const BOUND_SCHEMES_SHA256 = { ...BOUND_SCHEMES, tally: TALLY_SCHEME_SHA256 } as const
+export const DELEG_SCHEMES_SHA256 = { ...DELEG_SCHEMES, tally: 'prio3-bound-sha256-v2' } as const
 
 /** X-Wing public keys are 1216 bytes. */
 export const XWING_PUBLIC_KEY_SIZE = 1216
@@ -60,13 +63,16 @@ export const GB_LADDERS: Record<'age' | 'sex' | 'ethnicity', TableFieldLevel[]> 
 export function checkBoundManifest(manifest: Envelope): string[] {
   const out: string[] = []
   const s = manifest.schemes ?? {}
-  const want = s.delegation !== undefined || s.record === DELEG_SCHEMES.record ? DELEG_SCHEMES : BOUND_SCHEMES
-  for (const [k, v] of Object.entries(want)) if (s[k] !== v) out.push(`schemes.${k} must be ${v}`)
+  const [want, sha256] = s.delegation !== undefined || s.record === DELEG_SCHEMES.record ? [DELEG_SCHEMES, DELEG_SCHEMES_SHA256] : [BOUND_SCHEMES, BOUND_SCHEMES_SHA256]
+  for (const [k, v] of Object.entries(want)) {
+    if (k === 'tally' ? s.tally !== v && s.tally !== sha256.tally : s[k] !== v) out.push(`schemes.${k} must be ${v}${k === 'tally' ? ` or ${sha256.tally}` : ''}`)
+  }
   if (s.release !== undefined && s.release !== 'release-v1') out.push('schemes.release, when present, must be release-v1')
   out.push(...checkBuildsField(manifest))
   const b = manifest.body
   const plan = tablePlanOf(manifest)
-  if (!plan) out.push('a bound-record stage declares its tableFields and tables (15.1)')
+  if (!b?.tableFields || !b?.tables) out.push('a bound-record stage declares its tableFields and tables (15.1)')
+  else if (!plan) out.push('the table plan needs a tally scheme this package knows')
   else for (const p of checkTablePlan(plan, b.disclosure?.ladders ?? {})) out.push(`table plan: ${p}`)
   for (const f of ['opensAt', 'closesAt']) {
     const ms = Date.parse(b[f])

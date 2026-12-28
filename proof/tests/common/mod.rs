@@ -1,6 +1,6 @@
 //! The reference's scripted stage as inputs to the statements. `../../zkvm/tests` uses it too.
 
-use count_proof::aggregation::{Ballot, Half, HalfTable, Input, Role};
+use count_proof::aggregation::{Ballot, Half, HalfTable, Input, Role, Stage};
 use count_proof::publish;
 use serde_json::Value;
 
@@ -40,7 +40,12 @@ pub fn input(v: &Value, role: Role) -> Input {
         role,
         manifest: v["manifest"].as_u64().unwrap(),
         plan: text(&v["plan"]),
-        beacons: v["beacons"].as_object().unwrap().iter().map(|(k, b)| (k.parse().unwrap(), bytes(b).try_into().unwrap())).collect(),
+        stages: v["stages"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(k, s)| (k.parse().unwrap(), Stage { beacon: bytes(&s["beacon"]).try_into().unwrap(), tally: text(&s["tally"]) }))
+            .collect(),
         ballots,
         other: bytes(&v["lists"][them]),
     }

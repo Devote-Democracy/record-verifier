@@ -6,10 +6,10 @@ import type { Issue, LoggedEntry } from './recount.ts'
 import { sha256 } from './hash.ts'
 import { MODULUS, type F } from './prio3/field.ts'
 import { Prio3Histogram, chunkLengthFor, NONCE_SIZE, type VerifyState } from './prio3/prio3.ts'
-import { SEED_SIZE } from './prio3/xof.ts'
+import { SEED_SIZE, type XofName } from './prio3/xof.ts'
 
 /**
- * SPEC.md section 15, tally scheme `prio3-bound-v1`, for `bound-record-v1` stages: each ballot carries one
+ * SPEC.md section 15, tally scheme `prio3-bound-v1` and the three like it, for bound-record stages: each ballot carries one
  * Prio3Histogram measurement per table, split between two aggregators, A (the Leader, who also selects) and
  * B (the Helper, who also publishes). This module is the reference for every party:
  * - the table plan a manifest declares (15.1) and a ballot's measurement for each table (15.2);
@@ -20,6 +20,17 @@ import { SEED_SIZE } from './prio3/xof.ts'
  */
 
 export const TALLY_SCHEME = 'prio3-bound-v1'
+/** The same tally with SHA-256 as Prio3's hash (15.13), which a receipt can prove for a fraction of the cost. */
+export const TALLY_SCHEME_SHA256 = 'prio3-bound-sha256-v1'
+/** Every tally scheme of this kind: the hash its Prio3 uses, and the record scheme it goes with. */
+export const TALLY_SCHEMES = {
+  'prio3-bound-v1': { xof: 'turboshake128', record: 'bound-record-v1' },
+  'prio3-bound-v2': { xof: 'turboshake128', record: 'bound-record-v2' },
+  'prio3-bound-sha256-v1': { xof: 'sha256', record: 'bound-record-v1' },
+  'prio3-bound-sha256-v2': { xof: 'sha256', record: 'bound-record-v2' },
+} as const satisfies Record<string, { xof: XofName; record: string }>
+export type TallyScheme = keyof typeof TALLY_SCHEMES
+export const isTallyScheme = (s: unknown): s is TallyScheme => typeof s === 'string' && Object.hasOwn(TALLY_SCHEMES, s)
 /** The value a table uses for a field the ballot doesn't state, or states outside the manifest's list. */
 export const UNSTATED = 'unstated'
 /** The most cells one table may have (choices times values, unstated included). */
@@ -35,16 +46,18 @@ const domain = (name: string) => concat(utf8(`devote-record/${name}/v1`), ZERO)
 /** One field's ladder as the manifest gives it: levels finest first, each with its values; `parents[i]` is value i's index one level up. */
 export type TableFieldLevel = { level: string; values: string[]; parents?: number[] }
 export type TableSpec = { id: string; fields: string[] }
-export type TablePlan = { choices: string[]; tableFields: Record<string, TableFieldLevel[]>; tables: TableSpec[] }
+/** `tally` is the stage's tally scheme: a ballot's shares are made and checked with the hash of the stage it was cast in. */
+export type TablePlan = { tally: TallyScheme; choices: string[]; tableFields: Record<string, TableFieldLevel[]>; tables: TableSpec[] }
 export type DisclosureParams = { k: number; l: number; minChoiceSupport: number; maxWithheldShare: number }
 
 const TABLE_ID = /^[a-z][a-z0-9-]{0,31}$/
 
-/** The plan of a manifest entry, or null if it declares none. */
+/** The plan of a manifest entry, or null if it declares none or its tally scheme isn't one of TALLY_SCHEMES. */
 export function tablePlanOf(manifest: Envelope): TablePlan | null {
   const b = manifest.body
-  if (!b?.tables || !b?.tableFields) return null
-  return { choices: b.choices, tableFields: b.tableFields, tables: b.tables }
+  const tally = manifest.schemes?.tally
+  if (!b?.tables || !b?.tableFields || !isTallyScheme(tally)) return null
+  return { tally, choices: b.choices, tableFields: b.tableFields, tables: b.tables }
 }
 
 export function disclosureOf(manifest: Envelope): DisclosureParams {
@@ -90,8 +103,11 @@ export function checkTablePlan(plan: TablePlan, ladders: Record<string, string[]
   return out
 }
 
-/** Two stages' plans agree, as a carry requires (15.1). */
-export const samePlan = (a: TablePlan, b: TablePlan) => canonicalize(a) === canonicalize(b)
+/** Two stages' plans agree, as a carry requires (15.1). Their tally schemes may differ. */
+export const samePlan = (a: TablePlan, b: TablePlan) => {
+  const what = ({ choices, tableFields, tables }: TablePlan) => canonicalize({ choices, tableFields, tables })
+  return what(a) === what(b)
+}
 
 const radixOf = (plan: TablePlan, field: string) => plan.tableFields[field]![0]!.values.length + 1
 
@@ -106,15 +122,21 @@ const tableById = (plan: TablePlan, t: string) => {
 }
 
 const vdafCache = new WeakMap<TablePlan, Map<string, Prio3Histogram>>()
-/** The Prio3Histogram instance of a table: length = choices x (values + 1) per field, chunk length = ceil(sqrt(length)). */
-export function tableVdaf(plan: TablePlan, t: string): Prio3Histogram {
+/**
+ * The Prio3Histogram instance of a table: length = choices x (values + 1) per field, chunk length = ceil(sqrt(length)). `tally` is
+ * the scheme of the stage a ballot was cast in, where that isn't the plan's own.
+ */
+export function tableVdaf(plan: TablePlan, t: string, tally: TallyScheme = plan.tally): Prio3Histogram {
+  if (!isTallyScheme(tally)) throw new RangeError(`"${tally}" is not a tally scheme this package knows`)
+  const { xof } = TALLY_SCHEMES[tally]
+  const id = `${xof}/${t}`
   let m = vdafCache.get(plan)
   if (!m) { m = new Map(); vdafCache.set(plan, m) }
-  let v = m.get(t)
+  let v = m.get(id)
   if (!v) {
     const length = tableLength(plan, tableById(plan, t))
-    v = new Prio3Histogram(length, chunkLengthFor(length))
-    m.set(t, v)
+    v = new Prio3Histogram(length, chunkLengthFor(length), 2, xof)
+    m.set(id, v)
   }
   return v
 }
@@ -237,24 +259,27 @@ export function sortSelected<T extends { stage: number; ballot: string }>(select
  * One aggregator's verifier list: for each selected ballot in C_sel order and each table in plan order, 0x01
  * then its encoded verifier share, or 0x00 where its half is malformed or doesn't decode.
  */
-export type RoleInit = { list: Uint8Array; listHash: string; states: (Record<string, VerifyState> | null)[]; order: Selected[] }
+export type RoleInit = { list: Uint8Array; listHash: string; states: (Record<string, VerifyState> | null)[]; order: Selected[]; tallies: TallyScheme[] }
+/** What a ballot's check needs of the stage it was cast in: its beacon and its tally scheme. */
+export type CastStage = { beacon: Uint8Array; tally: TallyScheme }
 
-export async function verifierList(plan: TablePlan, role: 'a' | 'b', selected: Selected[], beacons: (stage: number) => Uint8Array): Promise<RoleInit> {
+export async function verifierList(plan: TablePlan, role: 'a' | 'b', selected: Selected[], stages: (stage: number) => CastStage): Promise<RoleInit> {
   const order = sortSelected(selected)
   const aggId = role === 'a' ? 0 : 1
   const parts: Uint8Array[] = []
   const states: (Record<string, VerifyState> | null)[] = []
   const keys = new Map<string, Uint8Array>()
-  for (const s of order) {
+  const tallies = order.map((s) => stages(s.stage).tally)
+  for (const [i, s] of order.entries()) {
     const per: Record<string, VerifyState> = {}
     const entries: Uint8Array[] = []
     let ok = s.half !== null
     for (const { id: t } of plan.tables) {
-      const vdaf = tableVdaf(plan, t)
+      const vdaf = tableVdaf(plan, t, tallies[i])
       const h = s.half?.[t]
       if (!ok || !h) { ok = false; break }
       const keyId = `${s.stage}/${t}`
-      if (!keys.has(keyId)) keys.set(keyId, await verifyKey(beacons(s.stage), s.stage, t))
+      if (!keys.has(keyId)) keys.set(keyId, await verifyKey(stages(s.stage).beacon, s.stage, t))
       try {
         const r = vdaf.verifyInit(keys.get(keyId)!, tableCtx(s.stage, t), aggId, h.nonce, h.publicShare, h.inputShare)
         per[t] = r.state
@@ -268,7 +293,7 @@ export async function verifierList(plan: TablePlan, role: 'a' | 'b', selected: S
     else { parts.push(...plan.tables.map(() => new Uint8Array([0]))); states.push(null) }
   }
   const list = concat(...parts)
-  return { list, listHash: await verifierListHash(role, list), states, order }
+  return { list, listHash: await verifierListHash(role, list), states, order, tallies }
 }
 
 export async function verifierListHash(role: 'a' | 'b', list: Uint8Array): Promise<string> {
@@ -308,7 +333,7 @@ export function finishRole(plan: TablePlan, role: 'a' | 'b', own: RoleInit, othe
     return plan.tables.every(({ id: t }, j) => {
       const a = role === 'a' ? mine[i]![j] : theirs[i]![j]
       const b = role === 'a' ? theirs[i]![j] : mine[i]![j]
-      return !!a && !!b && tableVdaf(plan, t).allAccept(tableCtx(s.stage, t), s.half![t]!.publicShare, [a, b])
+      return !!a && !!b && tableVdaf(plan, t, own.tallies[i]).allAccept(tableCtx(s.stage, t), s.half![t]!.publicShare, [a, b])
     })
   })
   own.order.forEach((_, i) => {
@@ -429,7 +454,7 @@ export function publishTally(plan: TablePlan, p: DisclosureParams, counted: { va
 
 export type TallyReceipt = { role: 'selection' | 'aggregation' | 'publish'; imageId: string; uri: string; sha256: string }
 export type TallyCommitments = { csel: string; verifyA: string; verifyB: string; ta: Record<string, string>; tb: Record<string, string> }
-export type TallyBody = TallyResult & { manifest: number; scheme: typeof TALLY_SCHEME; beacon: string; commitments?: TallyCommitments; receipts: TallyReceipt[] }
+export type TallyBody = TallyResult & { manifest: number; scheme: TallyScheme; beacon: string; commitments?: TallyCommitments; receipts: TallyReceipt[] }
 
 type Problem = string
 
@@ -440,7 +465,7 @@ type Problem = string
  */
 export function checkTallyBody(plan: TablePlan, p: DisclosureParams, body: TallyBody): Problem[] {
   const out: Problem[] = []
-  if (body.scheme !== TALLY_SCHEME) return [`the tally scheme is ${body.scheme}, not ${TALLY_SCHEME}`]
+  if (body.scheme !== plan.tally) return [`the tally scheme is ${body.scheme}, not the stage's ${plan.tally}`]
   const roles = body.receipts.map((r) => r.role)
   const needsAll = () => {
     for (const role of ['selection', 'aggregation', 'publish'] as const) if (!roles.includes(role)) out.push(`the ${role} receipt is missing`)
@@ -514,7 +539,7 @@ export function checkTallyBody(plan: TablePlan, p: DisclosureParams, body: Tally
 }
 
 /**
- * The stage rules of `prio3-bound-v1` from the log (15.7): a bound-record stage with a valid plan, the same plan
+ * The stage rules of these schemes from the log (15.7): a bound-record stage with a valid plan, the same plan
  * as every stage it carries from, and exactly one `tally` entry of this scheme after its `received` entry, whose
  * body passes checkTallyBody.
  */
@@ -523,8 +548,10 @@ export function checkTallyStage(entries: LoggedEntry[], manifestIndex: number): 
   const err = (message: string, entry?: number) => issues.push({ severity: 'error', message, ...(entry === undefined ? {} : { entry }) })
   const manifest = entries.find((e) => e.index === manifestIndex)?.envelope
   if (!manifest || manifest.type !== 'manifest') throw new Error(`entry ${manifestIndex} is not a manifest`)
-  if (manifest.schemes?.tally !== TALLY_SCHEME) throw new Error(`manifest ${manifestIndex} does not use ${TALLY_SCHEME}`)
-  if (manifest.schemes?.record !== 'bound-record-v1') err(`${TALLY_SCHEME} needs record scheme bound-record-v1`, manifestIndex)
+  const scheme = manifest.schemes?.tally
+  if (!isTallyScheme(scheme)) throw new Error(`manifest ${manifestIndex} does not use a bound-record tally`)
+  const { record } = TALLY_SCHEMES[scheme]
+  if (manifest.schemes?.record !== record) err(`${scheme} needs record scheme ${record}`, manifestIndex)
   const plan = tablePlanOf(manifest)
   if (!plan) { err('the manifest declares no tables and tableFields', manifestIndex); return { plan: null, tally: null, issues } }
   for (const m of checkTablePlan(plan, manifest.body.disclosure?.ladders ?? {})) err(`table plan: ${m}`, manifestIndex)
@@ -540,7 +567,6 @@ export function checkTallyStage(entries: LoggedEntry[], manifestIndex: number): 
   if (tallies.length > 1) err(`the stage has ${tallies.length} tally entries`)
   const t = tallies[0]
   if (!t) { issues.push({ severity: 'warning', message: 'No tally entry yet.' }); return { plan, tally: null, issues } }
-  if (t.envelope.body.scheme !== TALLY_SCHEME) err(`the tally entry is not a ${TALLY_SCHEME} tally`, t.index)
   if (!received || received.index > t.index) err('the tally entry comes before the stage\'s received entry', t.index)
   const body = t.envelope.body as TallyBody
   for (const m of checkTallyBody(plan, disclosureOf(manifest), body)) err(m, t.index)

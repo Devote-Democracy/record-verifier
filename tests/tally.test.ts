@@ -1,4 +1,4 @@
-// prio3-bound-v1 (SPEC.md section 15) end to end: phones shard their ballots, A and B check the hashes on
+// prio3-bound-v1 and prio3-bound-sha256-v1 (SPEC.md section 15) end to end, each run of the whole file under one of them: phones shard their ballots, A and B check the hashes on
 // arrival, verify at T with the beacon's key, exchange verifier lists and sum; B publishes under the disclosure
 // rules; anyone checks the entry; a voter's reader re-shards. Bad phones and a bad aggregator are planted.
 import assert from 'node:assert/strict'
@@ -11,15 +11,16 @@ import { commitment, type Commitments } from '../src/commitment.ts'
 import { validateEnvelope, type Envelope } from '../src/envelope.ts'
 import { add, decodeVec, encodeVec, zeros, ENCODED_SIZE, type F } from '../src/prio3/field.ts'
 import {
-  TALLY_SCHEME, aggShareHash, castShares, checkHalf, checkTablePlan, checkTallyBody, checkTallyStage, cselHash, finishRole, measurementIndex, publishTally,
+  TALLY_SCHEME, TALLY_SCHEME_SHA256, aggShareHash, castShares, checkHalf, checkTablePlan, checkTallyBody, checkTallyStage, cselHash, finishRole, measurementIndex, publishTally,
   shardBallot, shareHash, tableCtx, tableLength, tableVdaf, verifierList, verifierListHash, verifyKey,
-  type DisclosureParams, type HalfTable, type Selected, type TablePlan, type TallyBody,
+  type DisclosureParams, type HalfTable, type Selected, type TablePlan, type TallyBody, type TallyScheme,
 } from '../src/tally.ts'
 
 const M0 = 3 // an earlier stage of the bill, whose ballots carry
 const M = 7
 const CHOICES = ['aye', 'no', 'abstain']
-const plan: TablePlan = {
+const planUnder = (tally: TallyScheme): TablePlan => ({
+  tally,
   choices: CHOICES,
   tableFields: {
     area: [
@@ -29,14 +30,22 @@ const plan: TablePlan = {
     ],
   },
   tables: [{ id: 'totals', fields: [] }, { id: 'area', fields: ['area'] }],
-}
+})
 const LADDERS = { area: ['constituency', 'region', 'nation'] }
 const disclosure: DisclosureParams = { k: 10, l: 2, minChoiceSupport: 1, maxWithheldShare: 0.1 }
 const BEACON: Record<number, Uint8Array> = { [M0]: new Uint8Array(32).fill(0xb0), [M]: new Uint8Array(32).fill(0xb1) }
-const beacons = (stage: number) => BEACON[stage]!
 
 type Openings = NonNullable<BoundRecord['ballot']>['fields']
 type Ballot = { stage: number; commitments: Commitments; openings: Openings; shareSeed: string; digest: string; a: Record<string, HalfTable>; b: Record<string, HalfTable> }
+
+for (const scheme of [TALLY_SCHEME, TALLY_SCHEME_SHA256] as const) suite(scheme)
+
+function suite(scheme: TallyScheme) {
+const name = (what: string) => `${scheme}: ${what}`
+const plan = planUnder(scheme)
+/** The earlier stage always has the older hash, so under the new scheme every count with a carry mixes the two. */
+const planAt = (stage: number) => (stage === M0 ? planUnder(TALLY_SCHEME) : plan)
+const stages = (stage: number) => ({ beacon: BEACON[stage]!, tally: planAt(stage).tally })
 
 /** An honest phone: salted commitments of choice and area, plus the shares commitment from a fresh shareSeed. */
 async function phone(stage: number, choice: string, area?: string, seed?: Uint8Array): Promise<Ballot> {
@@ -53,7 +62,7 @@ async function phone(stage: number, choice: string, area?: string, seed?: Uint8A
       openings[field]![level] = { value, salt: toBase64Url(salt) }
     }
   }
-  const cast = await castShares(plan, stage, choice, values, seed)
+  const cast = await castShares(planAt(stage), stage, choice, values, seed)
   commitments.shares = cast.shares
   const half = (role: 'a' | 'b') => Object.fromEntries(Object.entries(cast.tables).map(([t, s]) => [t, { nonce: s.nonce, publicShare: s.publicShare, inputShare: role === 'a' ? s.a : s.b }]))
   return { stage, commitments, openings, shareSeed: cast.shareSeed, digest: await ballotDigest(commitments), a: half('a'), b: half('b') }
@@ -61,7 +70,7 @@ async function phone(stage: number, choice: string, area?: string, seed?: Uint8A
 
 /** A bad phone, which controls everything: table t gets other shares (re-hashed, so the arrival checks pass). */
 async function rewrite(b: Ballot, t: string, measurement: number, addToBucket?: number): Promise<Ballot> {
-  const vdaf = tableVdaf(plan, t)
+  const vdaf = tableVdaf(planAt(b.stage), t)
   const nonce = b.a[t]!.nonce
   const s = vdaf.shard(tableCtx(b.stage, t), measurement, nonce, crypto.getRandomValues(new Uint8Array(vdaf.RAND_SIZE)))
   let a = s.inputShares[0]!
@@ -83,15 +92,15 @@ const receipts = (roles: ('selection' | 'aggregation' | 'publish')[] = ['selecti
 /** A and B at T: the hash checks, the verifier lists, the exchange, the sums; then B publishes. */
 async function count(ballots: Ballot[], p = disclosure, tamperB?: (list: Uint8Array) => Uint8Array) {
   const selected = async (role: 'a' | 'b'): Promise<Selected[]> => Promise.all(ballots.map(async (b) => ({ stage: b.stage, ballot: b.digest, half: (await checkHalf(plan, role, b.commitments.shares, b[role])) ? b[role] : null })))
-  const a = await verifierList(plan, 'a', await selected('a'), beacons)
-  const b = await verifierList(plan, 'b', await selected('b'), beacons)
+  const a = await verifierList(plan, 'a', await selected('a'), stages)
+  const b = await verifierList(plan, 'b', await selected('b'), stages)
   const fa = finishRole(plan, 'a', a, tamperB ? tamperB(b.list) : b.list)
   const fb = finishRole(plan, 'b', b, a.list)
   const valid = fb.valid.filter(Boolean).length
   const result = publishTally(plan, p, { valid, invalid: ballots.length - valid }, fa.agg, fb.agg)
   const hashes = async (role: 'a' | 'b', agg: Record<string, F[]>) => Object.fromEntries(await Promise.all(plan.tables.map(async ({ id }) => [id, await aggShareHash(plan, role, id, agg[id]!)])))
   const body: TallyBody = {
-    manifest: M, scheme: TALLY_SCHEME, beacon: toHex(BEACON[M]!), ...result,
+    manifest: M, scheme, beacon: toHex(BEACON[M]!), ...result,
     commitments: { csel: await cselHash(ballots.map((x) => ({ stage: x.stage, ballot: x.digest }))), verifyA: a.listHash, verifyB: b.listHash, ta: await hashes('a', fa.agg), tb: await hashes('b', fb.agg) },
     receipts: receipts(),
   }
@@ -104,7 +113,7 @@ const voters = async (spec: [string, string | undefined, number][], stage = M) =
   return out
 }
 
-test('the plan: valid, and the mistakes a manifest can make', () => {
+test(name('the plan: valid, and the mistakes a manifest can make'), () => {
   assert.deepEqual(checkTablePlan(plan, LADDERS), [])
   assert.equal(tableLength(plan, plan.tables[1]!), 3 * 7)
   const bad = (p: Partial<TablePlan>, ladders: Record<string, string[]> = LADDERS) => checkTablePlan({ ...plan, ...p }, ladders).join(' | ')
@@ -115,7 +124,7 @@ test('the plan: valid, and the mistakes a manifest can make', () => {
   assert.match(bad({}, { area: ['constituency', 'nation'] }), /ladder/)
 })
 
-test('measurements: mixed radix, with unstated for a missing or unlisted value', () => {
+test(name('measurements: mixed radix, with unstated for a missing or unlisted value'), () => {
   assert.equal(measurementIndex(plan, 'totals', 'no', {}), 1)
   assert.equal(measurementIndex(plan, 'area', 'aye', { area: { constituency: 'C1' } }), 0)
   assert.equal(measurementIndex(plan, 'area', 'no', { area: { constituency: 'C3' } }), 7 + 2)
@@ -124,7 +133,7 @@ test('measurements: mixed radix, with unstated for a missing or unlisted value',
   assert.throws(() => measurementIndex(plan, 'totals', 'maybe', {}))
 })
 
-test('end to end: honest phones, carries, a malformed half and a double vote; B publishes under the rules', async () => {
+test(name('end to end: honest phones, carries, a malformed half and a double vote; B publishes under the rules'), async () => {
   const honest = await voters([['aye', 'C1', 12], ['no', 'C1', 4], ['aye', 'C2', 3], ['no', 'C4', 8], ['abstain', 'C5', 5]])
   const carried = await voters([['no', 'C4', 2]], M0) // cast in the earlier stage, verified with that stage's key
   const malformed = await phone(M, 'aye', 'C1')
@@ -163,7 +172,7 @@ function stageLog(tally: Envelope, earlierPlan: TablePlan = plan): { index: numb
   const manifest = (stageId: string, carryFrom: string[], p: TablePlan): Envelope => ({
     v: 1,
     type: 'manifest',
-    schemes: { tally: TALLY_SCHEME, record: 'bound-record-v1', cutoff: 'hidden-cutoff-v1', disclosure: 'sdc-kl-v1' },
+    schemes: { tally: p.tally, record: 'bound-record-v1', cutoff: 'hidden-cutoff-v1', disclosure: 'sdc-kl-v1' },
     body: {
       stageId, billKey: 'gb-hoc-bill-1', legislation: { id: 'b1', jurisdiction: 'gb', title: 'Example Bill' }, stage: { id: stageId, label: stageId },
       opensAt: '2026-11-01T09:00Z', closesAt: '2026-11-08T09:00Z', choices: p.choices, franchises: ['gb-ukparl'],
@@ -181,7 +190,7 @@ function stageLog(tally: Envelope, earlierPlan: TablePlan = plan): { index: numb
   ]
 }
 
-test('public checks catch a tally that breaks the rules or does not add up', async () => {
+test(name('public checks catch a tally that breaks the rules or does not add up'), async () => {
   const honest = await voters([['aye', 'C1', 12], ['no', 'C1', 4], ['no', 'C4', 10], ['abstain', 'C5', 5]])
   const { body } = await count(honest)
   assert.deepEqual(checkTallyBody(plan, disclosure, body), [])
@@ -203,7 +212,7 @@ test('public checks catch a tally that breaks the rules or does not add up', asy
   assert.match(checkTallyStage(stageLog({ v: 1, type: 'tally', body }, other), M).issues.map((i) => i.message).join(), /different choice list or table plan/)
 })
 
-test('secondary suppression: a lone small group is pooled with the next smallest, so it cannot be subtracted out', () => {
+test(name('secondary suppression: a lone small group is pooled with the next smallest, so it cannot be subtracted out'), () => {
   // C1 16, C2 12, C3 2: withholding only C3 would publish a remainder of 2 ballots (= totals minus the rest)
   const cells = zeros(21)
   cells[0] = 12n; cells[7] = 4n // C1: aye 12, no 4
@@ -216,7 +225,7 @@ test('secondary suppression: a lone small group is pooled with the next smallest
   assert.equal(r.disclosureReport!.tables[0]!.groupsWithheld, 2)
 })
 
-test('below k: no totals, no tables, and the entry says why', async () => {
+test(name('below k: no totals, no tables, and the entry says why'), async () => {
   const { result, body } = await count(await voters([['aye', 'C1', 4], ['no', 'C2', 3]]))
   assert.equal(result.result, 'none')
   assert.equal(result.reason, 'below-k')
@@ -226,13 +235,13 @@ test('below k: no totals, no tables, and the entry says why', async () => {
   // too few voted is itself proved: B can't withhold a result on its word
   assert.match(checkTallyBody(plan, disclosure, { ...body, receipts: receipts(['selection']) }).join(), /aggregation receipt is missing.*publish receipt is missing/)
   assert.match(checkTallyBody(plan, disclosure, { ...body, commitments: undefined } as TallyBody).join(), /counts and commitments/)
-  const flood: TallyBody = { manifest: M, scheme: TALLY_SCHEME, beacon: body.beacon, result: 'none', reason: 'flood', receipts: receipts(['selection']) }
+  const flood: TallyBody = { manifest: M, scheme, beacon: body.beacon, result: 'none', reason: 'flood', receipts: receipts(['selection']) }
   assert.ok(validateEnvelope({ v: 1, type: 'tally', body: flood }).ok)
   assert.deepEqual(checkTallyBody(plan, disclosure, flood), [])
   assert.match(checkTallyBody(plan, disclosure, { ...flood, totals: { aye: 1, no: 0, abstain: 0 } }).join(), /no totals or tables/)
 })
 
-test("a phone whose tables disagree can't add a vote, but raises the marginals alarm", async () => {
+test(name("a phone whose tables disagree can't add a vote, but raises the marginals alarm"), async () => {
   const honest = await voters([['aye', 'C1', 12], ['no', 'C1', 4], ['no', 'C4', 10]])
   const split = await rewrite(await phone(M, 'aye', 'C1'), 'area', measurementIndex(plan, 'area', 'no', { area: { constituency: 'C1' } }))
   const { result, body } = await count([...honest, split])
@@ -242,7 +251,7 @@ test("a phone whose tables disagree can't add a vote, but raises the marginals a
   assert.deepEqual(checkTallyBody(plan, disclosure, body), [], 'the flag matches what anyone can add up')
 })
 
-test("a bad phone's own public share: a wrong joint randomness part makes the ballot invalid in both roles", async () => {
+test(name("a bad phone's own public share: a wrong joint randomness part makes the ballot invalid in both roles"), async () => {
   const honest = await voters([['aye', 'C1', 12], ['no', 'C1', 4], ['no', 'C4', 10]])
   const b = await phone(M, 'aye', 'C2')
   const t = 'area'
@@ -258,17 +267,30 @@ test("a bad phone's own public share: a wrong joint randomness part makes the ba
   assert.equal(result.invalid, 1)
 })
 
-test('a tampered verifier list: its committed hash no longer matches, and the sums refuse to combine', async () => {
+test(name('a tampered verifier list: its committed hash no longer matches, and the sums refuse to combine'), async () => {
   const ballots = await voters([['aye', 'C1', 12]])
   const flip = (list: Uint8Array) => list.map((x, i) => (i === 5 ? x ^ 1 : x))
   // A would call every ballot invalid and B would not, so their sums cover different ballots: B's combine refuses
   await assert.rejects(count(ballots, disclosure, flip), /corrupt/)
   const sel: Selected[] = await Promise.all(ballots.map(async (x) => ({ stage: M, ballot: x.digest, half: x.b })))
-  const b = await verifierList(plan, 'b', sel, beacons)
+  const b = await verifierList(plan, 'b', sel, stages)
   assert.notEqual(await verifierListHash('b', flip(b.list)), b.listHash, 'and the list is not the one whose hash B published')
 })
 
-test("the reader re-shards from the record's shareSeed: shares of another choice fail", async () => {
+test(name("the hash is the stage's own: a ballot made with the other one counts nowhere, and its record fails"), async () => {
+  const other = planUnder(scheme === TALLY_SCHEME ? TALLY_SCHEME_SHA256 : TALLY_SCHEME)
+  const honest = await voters([['aye', 'C1', 12]])
+  const b = await phone(M, 'aye', 'C1')
+  const cast = await castShares(other, M, 'aye', { choice: { value: 'aye' }, area: { constituency: 'C1' } }, fromBase64Url(b.shareSeed))
+  const half = (role: 'a' | 'b') => Object.fromEntries(Object.entries(cast.tables).map(([t, s]) => [t, { nonce: s.nonce, publicShare: s.publicShare, inputShare: s[role] }]))
+  const commitments = { ...b.commitments, shares: cast.shares }
+  const { fa, fb, result } = await count([...honest, { ...b, commitments, digest: await ballotDigest(commitments), a: half('a'), b: half('b') }])
+  assert.deepEqual(fa.valid, fb.valid)
+  assert.deepEqual([result.valid, result.invalid], [12, 1])
+  assert.notDeepEqual(cast.shares, b.commitments.shares)
+})
+
+test(name("the reader re-shards from the record's shareSeed: shares of another choice fail"), async () => {
   const chainKey = crypto.getRandomValues(new Uint8Array(32))
   const honest = await phone(M, 'aye', 'C1')
   const flipped = await rewrite(honest, 'totals', measurementIndex(plan, 'totals', 'no', {})) // records aye, sends no
@@ -302,13 +324,15 @@ async function vectors() {
       verifyKey: toHex(vk), verifierShareA: toHex(a.verifierShare), verifierShareB: toHex(b.verifierShare), verifierMessage: toHex(vdaf.verifierSharesToMessage(tableCtx(M, t), [a.verifierShare, b.verifierShare])),
     }
   }
-  return { note: 'prio3-bound-v1 vectors (SPEC.md section 15), Prio3Histogram of draft-irtf-cfrg-vdaf-22. Regenerate with UPDATE_VECTORS=1 npm test.', manifest: M, plan, shareSeed: toBase64Url(seed), values, beacon: toHex(BEACON[M]!), shares, tables: perTable }
+  const { tally: _, ...body } = plan
+  return { note: `${scheme} vectors (SPEC.md section 15), Prio3Histogram of draft-irtf-cfrg-vdaf-22${scheme === TALLY_SCHEME ? '' : ' with XofSha256 (15.13)'}. Regenerate with UPDATE_VECTORS=1 npm test.`, manifest: M, plan: body, shareSeed: toBase64Url(seed), values, beacon: toHex(BEACON[M]!), shares, tables: perTable }
 }
 
-test('vectors: fixed inputs give the published values', async () => {
-  const url = new URL('./vectors/prio3-bound-v1.json', import.meta.url)
+test(name('vectors: fixed inputs give the published values'), async () => {
+  const url = new URL(`./vectors/${scheme}.json`, import.meta.url)
   const v = await vectors()
   if (process.env.UPDATE_VECTORS) writeFileSync(url, `${JSON.stringify(v, null, 2)}\n`)
   assert.deepEqual(v, JSON.parse(readFileSync(url, 'utf8')))
   assert.deepEqual(await shardBallot(plan, M, fromBase64Url(v.shareSeed), 'no', v.values).then((r) => r.shares), v.shares)
 })
+}

@@ -5,7 +5,7 @@ What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover 
 - `src/aggregation.rs`: one aggregator's half: it checked every selected ballot, and summed exactly the valid ones.
 - `src/publish.rs`: the published totals and tables are the disclosure rules applied to the two halves.
 - `src/prio3.rs`, `field.rs`, `xof.rs`: the ballot check, written for a prover, where every step costs. The tests hold it to the
-  general library (`prio`) and to the draft's own vectors.
+  general library (`prio`) under both hashes (SPEC.md 15.13), and to the draft's own vectors.
 - `src/rules.rs`: the account rules, which decide which of a label's ballots counts. `tests/rules.rs` replays the reference's own
   histories (`../tests/vectors/rules-v1.json.gz`) and compares the whole state after every step. `selection` will be built on it.
 - `zkvm/`: the RISC Zero programs around those statements, and `count_prover`, which runs or proves them.
@@ -23,14 +23,14 @@ Steps per ballot in `aggregation`, measured 2026-12-28 for a plan of 2,076 cells
 
 | | A | B |
 |---|---|---|
-| With the general library | 18.3 million | 20.3 million |
-| With `src/prio3.rs` | 4.4 million | 6.2 million |
+| `prio3-bound-v1`, with the general library | 18.3 million | 20.3 million |
+| `prio3-bound-v1`, with `src/prio3.rs` | 4.4 million | 6.2 million |
+| `prio3-bound-sha256-v1`, with `src/prio3.rs` | 2.5 million | 2.9 million |
 
-About 60% of B's steps now are TurboSHAKE128, which the prover has no circuit for. It has one for SHA-256: hashing one ballot's row
-takes it 37,000 steps.
+TurboSHAKE128 has no circuit in the prover and SHA-256 has. What is left is almost all multiplications in the field, three per cell.
 
 RISC Zero 3.2.0 proves on NVIDIA cards or on the processor, not on Apple's graphics chips. An Apple M3 Max, on 6 of its cores, took 28
 seconds for 262,144 steps. **An `aggregation` input holds one aggregator's shares**, so it is proved only where those shares may be.
 
-To measure a plan: `cargo run --release --example cost <plan.json> <ballots> <dir>` writes both inputs, and
+To measure a plan: `cargo run --release --example cost <plan.json> <tally scheme> <ballots> <dir>` writes both inputs, and
 `cargo run --release -- steps aggregation <dir>/a-<ballots>.bin` in `zkvm/` counts their steps.

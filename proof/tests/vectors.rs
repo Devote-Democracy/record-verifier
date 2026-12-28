@@ -73,7 +73,7 @@ fn a_ballot_cannot_be_dropped_changed_or_added_quietly() {
 }
 
 #[test]
-fn another_plan_beacon_or_list_shows_in_the_journal_or_fails() {
+fn another_plan_stage_or_list_shows_in_the_journal_or_fails() {
     let v = vectors();
     let honest = input(&v, Role::B);
     let base = run(&honest).unwrap();
@@ -82,16 +82,28 @@ fn another_plan_beacon_or_list_shows_in_the_journal_or_fails() {
     assert_ne!(run(&i).unwrap()["plan"], base["plan"]);
     // a beacon of the prover's choosing: the proof checks fail, and the journal names it
     let mut i = honest.clone();
-    i.beacons.insert(7, [9; 32]);
+    i.stages.get_mut(&7).unwrap().beacon = [9; 32];
     let j = run(&i).unwrap();
-    assert_ne!(j["beacons"], base["beacons"]);
+    assert_ne!(j["stages"], base["stages"]);
     assert_eq!(j["valid"], 2, "only the carried ballots still check");
+    // the other hash for a stage: the same, and an unknown scheme has no proof at all
+    for (stage, valid) in [(7, 2), (3, 9)] {
+        let mut i = honest.clone();
+        let tally = &mut i.stages.get_mut(&stage).unwrap().tally;
+        *tally = if tally == "prio3-bound-v1" { "prio3-bound-sha256-v1" } else { "prio3-bound-v1" }.into();
+        let j = run(&i).unwrap();
+        assert_ne!(j["stages"], base["stages"]);
+        assert_eq!(j["valid"], valid);
+        i.stages.get_mut(&stage).unwrap().tally = "prio3-bound-v3".into();
+        assert!(run(&i).unwrap_err().contains("scheme"));
+    }
     let mut i = honest.clone();
-    i.beacons.insert(8, [9; 32]);
-    assert!(run(&i).unwrap_err().contains("beacon"));
+    let extra = i.stages[&7].clone();
+    i.stages.insert(8, extra);
+    assert!(run(&i).unwrap_err().contains("nothing was cast"));
     let mut i = honest.clone();
-    i.beacons.remove(&3);
-    assert!(run(&i).unwrap_err().contains("beacon"));
+    i.stages.remove(&3);
+    assert!(run(&i).unwrap_err().contains("isn't given"));
     // the other list, changed anywhere: named by its hash
     for at in [1, 40, honest.other.len() - 1] {
         let mut i = honest.clone();
@@ -109,7 +121,7 @@ fn another_plan_beacon_or_list_shows_in_the_journal_or_fails() {
     let mut i = honest.clone();
     i.ballots.clear();
     i.other.clear();
-    i.beacons.remove(&3);
+    i.stages.remove(&3);
     assert_eq!(run(&i).unwrap()["valid"], 0);
 }
 

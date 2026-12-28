@@ -20,7 +20,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
-import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, TALLY_SCHEME, usesBoundRecord } from '../src/index.ts'
+import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
@@ -84,7 +84,8 @@ if (command === 'log') {
   const manifest = log.entries.find((e) => e.index === index)!.envelope
   const shard = await fetchShard(shardOf(await chainSlot(chainKey), received.shardBits))
   const deviceEpoch = values['device-epoch'] === undefined ? undefined : Number(values['device-epoch'])
-  const plan = manifest.schemes?.tally === TALLY_SCHEME ? tablePlanOf(manifest) : null
+  const plan = tablePlanOf(manifest)
+  if (!plan && manifest.body.tables) { console.error(`cannot check: this version doesn't know the stage's tally scheme, ${manifest.schemes?.tally}`); process.exit(2) }
   const r = await checkBoundRecord({ record: JSON.parse(readFileSync(values.record, 'utf8')), chainKey, received, shard, choices: manifest.body.choices, ...(plan ? { plan } : {}), ...(deviceEpoch === undefined ? {} : { deviceEpoch }) })
   console.log(`${r.verdict}: ${r.reason}`)
   if (r.choice !== undefined) console.log(`Your record's choice: ${r.choice}`)

@@ -21,9 +21,9 @@ This package is the **specification** of that record ([SPEC.md](SPEC.md)), its *
 | A stage's result: supersession, carry, reveals, totals, tables | `recountStage` |
 | No published group is small enough to identify anyone | `checkDisclosure` (inside `recountStage`) |
 | A `bound-record-v1` stage publishes nothing per ballot and one received root | `checkReceivedStage`, `auditReceivedTree` |
-| Your own ballot was received as your phone recorded it (says "received", never "counted"); under `prio3-bound-v1` its tally shares too | `checkBoundRecord` (with `plan`) |
-| A `prio3-bound-v1` result: the table plan, carries, totals, tables, the disclosure rules, the marginals | `checkTallyStage`, `checkTallyBody` |
-| Prio3Histogram of draft-irtf-cfrg-vdaf-22, dependency-free, checked against the draft's vectors | `Prio3Histogram` |
+| Your own ballot was received as your phone recorded it (says "received", never "counted"); under a section 15 tally its shares too | `checkBoundRecord` (with `plan`) |
+| A `prio3-bound-v1` or `prio3-bound-sha256-v1` result: the table plan, carries, totals, tables, the disclosure rules, the marginals | `checkTallyStage`, `checkTallyBody` |
+| Prio3Histogram of draft-irtf-cfrg-vdaf-22, dependency-free, checked against the draft's vectors; with SHA-256 as its hash, against ours | `Prio3Histogram` |
 | The two halves of a ballot (SPEC 15.9): their encoding, padding, the voting key's signature, the checks on arrival | `makeHalves`, `padHalf`, `arriveA`, `arriveB` |
 | The hidden cutoff (SPEC 16): T and the beacon from drand, Ethereum and Bitcoin after P; `tool/check-cutoff.mjs` rebuilds them from public sources | `buildCutoff`, `checkCutoff`, `cutoffBeacon` |
 | A bound-record stage's manifest (SPEC 15.11): its schemes, roles' keys, plan and hours; Appendix A's ladders as data | `checkBoundManifest`, `GB_LADDERS`, `BOUND_SCHEMES` |
@@ -57,7 +57,7 @@ npx record-verify tally    --base <tiles URL> --key <log verifier key> --manifes
 checkpoint, and lists the stages. `recount` recounts one stage and compares it with the published tally.
 Stages under `bound-record-v1` (SPEC.md section 14) have no rows to recount: `received` checks the stage's
 rules and, with `--audit`, every shard against the root; `check` reads your own record against it.
-`tally` checks such a stage's `prio3-bound-v1` result (SPEC.md section 15). Its RISC Zero receipts need a
+`tally` checks such a stage's result (SPEC.md section 15). Its RISC Zero receipts need a
 RISC Zero verifier, which this package doesn't include.
 
 ## Develop
@@ -70,8 +70,8 @@ npm run build      # dist/
 
 ## Status
 
-Draft 9 of the format, 2026-12-16. Its tally scheme `prio3-bound-v1` waits on the external cryptography
-review. Nothing has been published to the log yet. The format may still
+Draft 19 of the format, 2026-12-28. Its tally schemes `prio3-bound-v1` and `prio3-bound-sha256-v1` wait on the external cryptography
+review. No stage's tally has been published yet. The format may still
 change until the first real vote; after that, changes come as new scheme ids or envelope versions
 (SPEC.md section 13).
 

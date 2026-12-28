@@ -13,6 +13,7 @@ import { shardOf } from '../src/bound.ts'
 import { recordShares, type TablePlan } from '../src/tally.ts'
 
 const plan: TablePlan = {
+  tally: 'prio3-bound-v2',
   choices: ['aye', 'no', 'abstain'],
   tableFields: { area: [{ level: 'constituency', values: ['C1', 'C2', 'C3'], parents: [0, 0, 0] }, { level: 'nation', values: ['N1'] }] },
   tables: [{ id: 'totals', fields: [] }, { id: 'area', fields: ['area'] }],
@@ -210,7 +211,7 @@ async function delegVectors() {
   const sigInput = { dseq: 2, epoch: 0, label: 'label-1', manifest: M, parts: 3, plan: pk, rule: await ruleDigest(rule2), set: await Promise.all(p2.map((x) => ballotDigest(x.commitments))) }
   return {
     note: 'bound-record-v2 delegation vectors (SPEC.md 17.3, 17.6, 17.7). Regenerate with UPDATE_VECTORS=1 npm test.',
-    plan, planKey: pk,
+    plan: { choices: plan.choices, tableFields: plan.tableFields, tables: plan.tables }, planKey: pk,
     rules: [{ rule: rule1, digest: await ruleDigest(rule1) }, { rule: rule2, digest: await ruleDigest(rule2) }],
     partSig: { input: sigInput, payload: toHex(partSigPayload(sigInput)) },
     labelSecret: toHex(labelSecret), manifest: M, dchainKey: toHex(dk), slot: await delegSlot(dk),

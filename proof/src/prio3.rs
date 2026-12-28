@@ -3,12 +3,13 @@
 //! it to that library and to the draft's own test vectors, byte for byte.
 
 use crate::field::{Sum, F};
-use crate::xof::Xof;
+use crate::xof::{Hash, Xof};
 use std::ops::{Add, Mul, Sub};
 
-/// draft's version 18, a VDAF, algorithm 4, and what the output is for.
-fn dst(usage: u8) -> [u8; 8] {
-    [18, 0, 0, 0, 0, 4, 0, usage]
+/// draft's version 18, a VDAF, algorithm 4 (with SHA-256, the private 0xFFFF0004: SPEC.md 15.13), and what the output is for.
+fn dst(hash: Hash, usage: u8) -> [u8; 8] {
+    let private = if hash == Hash::Sha256 { 0xff } else { 0 };
+    [18, 0, private, private, 0, 4, 0, usage]
 }
 const MEASUREMENT: u8 = 1;
 const PROOF: u8 = 2;
@@ -63,12 +64,13 @@ impl Histogram {
     }
 
     /// verify_init for aggregator `id` (0 is A, which holds the row and the proof; 1 is B, which holds a seed for both). None when the
-    /// share doesn't decode, or in the draft's one unusable query.
-    pub fn verify_init(&self, id: u8, key: &[u8; 32], ctx: &[u8], nonce: &[u8; 16], public: &[u8; 64], input: &[u8]) -> Option<Mine> {
+    /// share doesn't decode, or in the draft's one unusable query. `hash` is that of the stage the ballot was cast in.
+    #[allow(clippy::too_many_arguments)] // the draft's own list, and the hash
+    pub fn verify_init(&self, hash: Hash, id: u8, key: &[u8; 32], ctx: &[u8], nonce: &[u8; 16], public: &[u8; 64], input: &[u8]) -> Option<Mine> {
         let split = input.len().checked_sub(32)?;
         let (share, blind) = (&input[..split], <&[u8; 32]>::try_from(&input[split..]).ok()?);
         let xof = |seed: &[u8; 32], usage: u8, binder: &[&[u8]]| {
-            let mut x = Xof::new(seed, &[&dst(usage), ctx]);
+            let mut x = Xof::new(hash, seed, &[&dst(hash, usage), ctx]);
             binder.iter().for_each(|b| x.update(b));
             x
         };

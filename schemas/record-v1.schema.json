@@ -30,7 +30,7 @@
     { "if": { "properties": { "type": { "const": "received" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/received" } } } },
     { "if": { "properties": { "type": { "const": "cutoff" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/cutoff" } } } },
     { "if": { "properties": { "type": { "const": "manifest" }, "schemes": { "required": ["delegation"] } }, "required": ["schemes"] },
-      "then": { "properties": { "schemes": { "required": ["record", "tally", "stance"], "properties": { "record": { "const": "bound-record-v2" }, "tally": { "const": "prio3-bound-v2" }, "delegation": { "const": "standing-v1" }, "stance": { "const": "stance-v1" } } },
+      "then": { "properties": { "schemes": { "required": ["record", "tally", "stance"], "properties": { "record": { "const": "bound-record-v2" }, "tally": { "enum": ["prio3-bound-v2", "prio3-bound-sha256-v2"] }, "delegation": { "const": "standing-v1" }, "stance": { "const": "stance-v1" } } },
                                 "body": { "required": ["topics", "stanceLockAt", "planKey", "collectiveKeys"] } } } },
     { "if": { "properties": { "type": { "const": "collective" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/collective" } } } },
     { "if": { "properties": { "type": { "const": "stance" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/stance" } } } },
@@ -376,12 +376,12 @@
     },
     "tallyPrio3": {
       "type": "object",
-      "description": "prio3-bound-v1 (SPEC.md 15.7): a bound-record stage's result, published by B after the three receipts verify.",
+      "description": "SPEC.md 15.7: a bound-record stage's result, published by B after the three receipts verify.",
       "required": ["manifest", "scheme", "result", "beacon", "receipts"],
       "additionalProperties": false,
       "properties": {
         "manifest": { "$ref": "#/$defs/leafIndex" },
-        "scheme": { "const": "prio3-bound-v1" },
+        "scheme": { "enum": ["prio3-bound-v1", "prio3-bound-v2", "prio3-bound-sha256-v1", "prio3-bound-sha256-v2"], "description": "The stage's own tally scheme." },
         "result": { "enum": ["counted", "none"] },
         "reason": { "enum": ["flood", "below-k"] },
         "beacon": { "$ref": "#/$defs/hex32" },
