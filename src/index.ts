@@ -56,7 +56,7 @@ export {
   CUTOFF_SCHEME, CUTOFF_WINDOW_SECONDS, CUTOFF_WINDOW_HOURS, cutoffHour, cutoffHoursBeforeLast, DRAND_QUICKNET, BITCOIN_DEPTH, closesAtSeconds, drandRoundAt, drandRoundTime, cutoffBeacon, cutoffSeconds,
   buildCutoff, checkCutoff, cutoffAtMs, type CutoffBody,
 } from './cutoff.ts'
-export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
+export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, DEFAULT_ETH_RPC, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
 export { BOUND_SCHEMES, DELEG_SCHEMES, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type ReleaseKeys, type StageRoles } from './manifest_bound.ts'
 export {
   RELEASE_SCHEME, RELEASE_SEAL_SIZE, RELEASE_ANSWER_SIZE, RELEASE_MAX_DAYS, RELEASE_SEAL_DAYS, RELEASE_HOLD_MIN_DAYS, RELEASE_HOLD_MAX_DAYS, releaseClaim, heldClaim, releaseSealInfo, releaseId, encodeReleaseSeal, parseReleaseSeal,

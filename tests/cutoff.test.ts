@@ -81,3 +81,38 @@ test('sources not yet settled report CutoffNotReady, never a substitute', async 
   }) as typeof fetch
   await assert.rejects(cutoffSourceFetcher({ ethRpc: 'http://eth', fetch: stub }).at(future), CutoffNotReady)
 })
+
+test('the Ethereum block is the one most of the nodes name, whoever lies, lags or is down', async () => {
+  const { cutoffSourceFetcher, CutoffNotReady } = await import('../src/cutoff_sources.ts')
+  // a chain of 12-second blocks, finalised to `fin`; P falls between blocks 1000 and 1001
+  const t = (n: number) => 1_700_000_000 + n * 12
+  const closesAt = new Date((t(1000) + 5) * 1000).toISOString().replace('.000Z', 'Z')
+  type Node = 'good' | 'lies' | 'other lie' | 'behind' | 'down' | 'broken'
+  const at = (nodes: Node[]) => cutoffSourceFetcher({
+    ethRpc: nodes.map((n, i) => `http://eth${i}/${encodeURIComponent(n)}`), drand: ['http://drand'], bitcoin: ['http://btc'],
+    fetch: (async (input: string | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('http://drand')) return new Response(JSON.stringify({ signature: 'ab' }))
+      if (url.endsWith('/blocks/tip/height')) return new Response('100')
+      if (url.includes('/block-height/')) return new Response('ab'.repeat(32))
+      if (url.startsWith('http://btc')) return new Response(JSON.stringify({ mediantime: t(5000) }))
+      const kind = decodeURIComponent(url.split('/').at(-1)!) as Node
+      if (kind === 'down') throw new Error('unreachable')
+      if (kind === 'broken') return new Response('oops', { status: 502 })
+      const [tag] = JSON.parse(init!.body as string).params as [string]
+      const n = tag === 'finalized' ? (kind === 'behind' ? 900 : 2000) : Number(tag)
+      const hash = '0x' + (n + (kind === 'lies' ? 7_000_000 : kind === 'other lie' ? 8_000_000 : 0)).toString(16).padStart(64, '0')
+      return new Response(JSON.stringify({ result: { number: '0x' + n.toString(16), hash, timestamp: '0x' + t(n).toString(16) } }))
+    }) as typeof fetch,
+  }).at(closesAt).then((s) => s.ethereum)
+  const right = { number: 1001, hash: '0x' + (1001).toString(16).padStart(64, '0'), timestamp: t(1001) }
+  for (const nodes of [['good'], ['good', 'good', 'good'], ['lies', 'good', 'good'], ['down', 'good', 'good'], ['good', 'behind', 'good'], ['good', 'good', 'broken']] as Node[][]) {
+    assert.deepEqual(await at(nodes), right, nodes.join(', '))
+  }
+  await assert.rejects(at(['good', 'lies', 'other lie']), /disagree/)
+  await assert.rejects(at(['good', 'lies', 'down']), /disagree/)
+  await assert.rejects(at(['good', 'down', 'broken']), /too few/, 'one node alone is not enough of three')
+  await assert.rejects(at(['good', 'behind', 'down']), CutoffNotReady, 'may still agree later')
+  await assert.rejects(at(['good', 'lies']), /disagree/)
+  assert.throws(() => cutoffSourceFetcher({ ethRpc: [] }))
+})

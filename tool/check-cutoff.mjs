@@ -1,13 +1,13 @@
 // Recomputes a stage's hidden cutoff (SPEC.md 16) from public sources, so anyone can check T without Devote:
 //   node --experimental-strip-types tool/check-cutoff.mjs build <manifest leaf index> <closesAt>   prints the cutoff body
 //   node --experimental-strip-types tool/check-cutoff.mjs check <cutoff.json>                      fetches every source and compares
-// Sources: drand quicknet (api.drand.sh, drand.cloudflare.com), Ethereum mainnet over JSON-RPC (ETH_RPC, default a public
-// node), Bitcoin from two independent explorers (mempool.space, blockstream.info) that must agree.
+// Sources: drand quicknet (api.drand.sh, drand.cloudflare.com), Ethereum mainnet over JSON-RPC (five public nodes,
+// three of which must agree; ETH_RPC names others, separated by commas), Bitcoin from two independent explorers (mempool.space, blockstream.info) that must agree.
 import { readFileSync } from 'node:fs'
 import { buildCutoff, checkCutoff } from '../src/cutoff.ts'
-import { cutoffSourceFetcher } from '../src/cutoff_sources.ts'
+import { cutoffSourceFetcher, DEFAULT_ETH_RPC } from '../src/cutoff_sources.ts'
 
-const sources = cutoffSourceFetcher({ ethRpc: process.env.ETH_RPC ?? 'https://ethereum-rpc.publicnode.com' })
+const sources = cutoffSourceFetcher({ ethRpc: process.env.ETH_RPC?.split(',') ?? DEFAULT_ETH_RPC })
 const sourcesAt = (closesAt) => sources.at(closesAt)
 
 if (import.meta.url === `file://${process.argv[1]}`) {

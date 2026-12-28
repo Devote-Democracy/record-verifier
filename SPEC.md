@@ -933,7 +933,7 @@ stage's Prio3 verify keys (15.5), so nobody knows them before every counted ball
 
 **Checking it.** From the entry and its manifest alone (`checkCutoff`): the stage, P, the drand round P names and
 its randomness, that both blocks are at or after P, the beacon, and T. Against the sources themselves
-(`tool/check-cutoff.mjs check`, which reads drand from two mirrors, Ethereum from any node and Bitcoin from two
+(`tool/check-cutoff.mjs check`, which reads drand from two mirrors, Ethereum from five nodes of which three must agree and Bitcoin from two
 explorers that must agree): that the signature is the network's for that round and the blocks are the first ones
 at or after P. A `cutoff` entry that fails either check makes the stage's tally unverifiable.
 
