@@ -427,9 +427,13 @@ has the leaf; any other label that sent it is padded like a label that sent noth
 and its own check fails, as its own phone made it.
 
 **Padding.** The tree MUST hold one leaf per eligible label: labels that sent nothing get a **dummy
-leaf** of random `slot`, `head` and `sealed` bytes, never at their real slot. So `leafCount` is the
-eligible label count, and says nothing about turnout, cancellations or late ballots. A dummy can't be
-told from a real leaf without its chain key.
+leaf**, never at their real slot. So `leafCount` is the eligible label count, and says nothing about turnout,
+cancellations or late ballots.
+
+A dummy leaf is made from a secret random 32-byte seed: with `B_i = SHA-256("devote-record/dummy-leaf/v1" || 0x00 || seed || i)`
+for the single byte `i`, its `slot` is `B_0`, its `head` is `B_1` and its `sealed` is the first 80 bytes of `B_2 || B_3 || B_4`. Without the
+seed it can't be told from a real leaf. The seeds MUST stay secret, or the tree would show how many voted; only the `selection` proof reads them
+(15.12), which shows that no padding is a real voter's chain left uncounted. Stages closed before this draft had random bytes here.
 
 The leaf hash is `SHA-256(0x00 || slot || head || sealed)` (32 + 32 + 80 bytes).
 

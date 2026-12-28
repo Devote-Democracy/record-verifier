@@ -138,10 +138,15 @@ export async function buildChainLeaf(chainKey: Uint8Array, ballots: ReceivedBall
   return { slot: await chainSlot(chainKey), head: toHex(head), sealed: await sealView(chainKey, { ...rest, prev, keyEpoch }) }
 }
 
-/** A padding leaf: random slot, head and sealed bytes, indistinguishable from a real one without its chain key. */
-export function dummyLeaf(): ChainLeaf {
-  const r = (n: number) => crypto.getRandomValues(new Uint8Array(n))
-  return { slot: toHex(r(32)), head: toHex(r(32)), sealed: toBase64Url(r(SEALED_BYTES)) }
+/**
+ * A padding leaf (14.3): its slot, head and sealed bytes all come from one secret 32-byte seed, so without the seed it is
+ * indistinguishable from a real leaf, and with it the count's proof shows it is padding and not a voter's chain left out. The
+ * seed must never be published.
+ */
+export async function dummyLeaf(seed: Uint8Array = crypto.getRandomValues(new Uint8Array(32))): Promise<ChainLeaf> {
+  if (seed.length !== 32) throw new RangeError('a padding seed is 32 bytes')
+  const b = await Promise.all([0, 1, 2, 3, 4].map((i) => sha256(concat(domain('dummy-leaf'), seed, Uint8Array.of(i)))))
+  return { slot: toHex(b[0]!), head: toHex(b[1]!), sealed: toBase64Url(concat(b[2]!, b[3]!, b[4]!).slice(0, SEALED_BYTES)) }
 }
 
 /** The shard a slot falls in: its top `shardBits` bits. */

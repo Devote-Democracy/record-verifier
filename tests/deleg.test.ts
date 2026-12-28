@@ -157,7 +157,7 @@ test('a delegation record reads received for the last instruction, never applied
   const ins = (dseq: number, rule: Rule, ps: typeof p1, extra: Partial<ReceivedInstruction> = {}): ReceivedInstruction =>
     ({ epoch: 0, dseq, rule, parts: ps.map(({ plan: p, part, commitments }) => ({ plan: p, part, commitments })), late: false, coercion: false, ...extra })
   const mine = await buildDelegLeaf(dk, [ins(1, rule1, p1), ins(2, rule2, p2)], 0)
-  const leaves = [mine, ...Array.from({ length: 40 }, dummyLeaf)]
+  const leaves = [mine, ...await Promise.all(Array.from({ length: 40 }, () => dummyLeaf()))]
   const { delegations, shards } = await buildDelegTree(M, leaves, 1)
   const shard = shards[shardOf(await delegSlot(dk), 1)]! as ChainShard
   const rec = (dseq: number, rule: Rule, ps: typeof p1, epoch = 0): DelegationRecord =>
@@ -183,7 +183,7 @@ test('a delegation record reads received for the last instruction, never applied
   // late and coercion notes, and a label that sent nothing
   const lk = await deriveDelegChainKey(crypto.getRandomValues(new Uint8Array(32)), M)
   const late = await buildDelegLeaf(lk, [ins(1, rule1, p1, { coercion: true }), ins(2, rule2, p2, { late: true })], 0)
-  const t2 = await buildDelegTree(M, [late, ...Array.from({ length: 10 }, dummyLeaf)], 0)
+  const t2 = await buildDelegTree(M, [late, ...await Promise.all(Array.from({ length: 10 }, () => dummyLeaf()))], 0)
   const r2 = await checkDelegationRecord({ record: rec(2, rule2, p2), dchainKey: lk, manifest: M, delegations: t2.delegations, shard: t2.shards[0], plans: { [pk]: plan } })
   assert.equal(r2.verdict, 'late')
   const none = await checkDelegationRecord({ record: { v: 1, scheme: 'bound-record-v2', kind: 'delegation', manifest: M, epoch: 0, instruction: null }, dchainKey: await deriveDelegChainKey(secret, M + 1), manifest: M, delegations: t2.delegations, shard: t2.shards[0], plans: { [pk]: plan } })

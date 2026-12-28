@@ -42,7 +42,7 @@ const key = () => crypto.getRandomValues(new Uint8Array(32))
 async function stage(chains: { key: Uint8Array; ballots: ReceivedBallot[]; keyEpoch?: number }[], dummies = 20) {
   const leaves: ChainLeaf[] = []
   for (const c of chains) if (c.ballots.length) leaves.push(await buildChainLeaf(c.key, c.ballots, c.keyEpoch ?? 0))
-  for (let i = 0; i < dummies; i++) leaves.push(dummyLeaf())
+  for (let i = 0; i < dummies; i++) leaves.push(await dummyLeaf())
   const tree = await buildReceivedTree(M, leaves, 2)
   const shardFor = async (k: Uint8Array) => tree.shards[shardOf(await chainSlot(k), 2)]!
   const check = async (k: Uint8Array, r: unknown, opts: { deviceEpoch?: number } = {}) => checkBoundRecord({ record: r, chainKey: k, received: tree.body, shard: await shardFor(k), choices: CHOICES, ...opts })
@@ -207,7 +207,7 @@ test('kill independence: the check says received, never counted; carried ballots
 test('leaves: a dummy looks like a real leaf, and only its own chain key opens a view', async () => {
   const k = key()
   const real = await buildChainLeaf(k, [recv(await makeBallot('aye'), 0, 1)], 0)
-  const dummy = dummyLeaf()
+  const dummy = await dummyLeaf()
   assert.equal(real.sealed.length, dummy.sealed.length)
   assert.equal(real.slot.length, dummy.slot.length)
   assert.ok(await openView(k, real.sealed))
@@ -247,7 +247,7 @@ test('shards: tampering, the wrong shard and a wrong root are refused, not answe
 test('audit: all shards hash to the root and hold leafCount leaves', async () => {
   const s = await stage([{ key: key(), ballots: [recv(await makeBallot('aye'), 0, 1)] }], 30)
   assert.deepEqual(await auditReceivedTree(s.tree.shards, s.tree.body), ['shards are too small: at most 0 shard bits for 31 leaves'])
-  const big = await buildReceivedTree(M, Array.from({ length: 2100 }, dummyLeaf))
+  const big = await buildReceivedTree(M, await Promise.all(Array.from({ length: 2100 }, () => dummyLeaf())))
   assert.equal(big.body.shardBits, 1)
   assert.deepEqual(await auditReceivedTree(big.shards, big.body), [])
   assert.match((await auditReceivedTree(big.shards.slice(1), big.body)).join(), /missing/)
