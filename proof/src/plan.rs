@@ -3,7 +3,6 @@
 //! the manifest checker's; here only what keeps the arithmetic in range.
 
 use crate::{ensure, hash, hex, Result};
-use prio::vdaf::prio3::Prio3Histogram;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -62,10 +61,6 @@ impl Plan {
     }
     pub fn cells(&self, t: &Table) -> usize {
         self.choices.len() * self.radix(t)
-    }
-    pub fn vdaf(&self, t: &Table) -> Result<Prio3Histogram> {
-        let n = self.cells(t);
-        Prio3Histogram::new_histogram(2, n, chunk_length(n)).map_err(|e| e.to_string())
     }
 }
 

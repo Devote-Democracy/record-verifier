@@ -1,0 +1,21 @@
+[workspace]
+members = [".", "methods"]
+exclude = ["methods/guest"]
+resolver = "2"
+
+[package]
+name = "count_prover"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+count_methods = { path = "methods" }
+count_proof = { path = ".." }
+risc0-zkvm = { version = "=3.2.0" }
+
+[dev-dependencies]
+hex = "0.4"
+postcard = { version = "1", features = ["use-std"] }
+serde = "1"
+serde_json = { version = "=1.0.154", features = ["raw_value"] }

@@ -1,10 +1,11 @@
-//! How long one aggregator's half takes outside a prover, for a stage's plan: `cost <plan.json> [ballots]`. It is the measure of
-//! the work a proof repeats, not of the proof.
+//! How long one aggregator's half takes outside a prover, for a stage's plan: `cost <plan.json> [ballots]
+//! [out-dir]`. It is the measure of the work a proof repeats, not of the proof. With `out-dir` it also writes each half's input there,
+//! for `../zkvm`.
 
 use count_proof::aggregation::{aggregation, Ballot, Half, HalfTable, Input, Role};
-use count_proof::plan::Plan;
+use count_proof::plan::{chunk_length, Plan};
 use prio::codec::Encode;
-use prio::vdaf::Client;
+use prio::vdaf::{prio3::Prio3Histogram, Client};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
@@ -24,8 +25,9 @@ fn main() {
         let nonce: [u8; 16] = sha(&[&i.to_le_bytes()])[..16].try_into().unwrap();
         let (mut shares, mut a, mut b) = (vec![], vec![], vec![]);
         for t in &plan.tables {
+            let n = plan.cells(t);
             let ctx = [&b"devote-record/tally/v1\0"[..], b"7\0", t.id.as_bytes()].concat();
-            let (public, inputs) = plan.vdaf(t).unwrap().shard(&ctx, &(i % plan.cells(t)), &nonce).unwrap();
+            let (public, inputs) = Prio3Histogram::new_histogram(2, n, chunk_length(n)).unwrap().shard(&ctx, &(i % n), &nonce).unwrap();
             let public_share = public.get_encoded().unwrap();
             let [x, y] =
                 [0, 1].map(|r| HalfTable { nonce: nonce.into(), public_share: public_share.clone(), input_share: inputs[r].get_encoded().unwrap() });
@@ -45,6 +47,9 @@ fn main() {
         halves[i].sort_by_key(|b| b.digest);
         let other = vec![0; count * plan.tables.len()];
         let input = Input { role, manifest: 7, plan: plan_text.clone(), beacons: [(7, [5; 32])].into(), ballots: halves[i].clone(), other };
+        if let Some(dir) = args.get(3) {
+            std::fs::write(format!("{dir}/{}-{count}.bin", if i == 0 { "a" } else { "b" }), postcard::to_stdvec(&input).unwrap()).unwrap();
+        }
         let start = Instant::now();
         aggregation(&input).unwrap();
         let per = start.elapsed().as_secs_f64() * 1e3 / count as f64;

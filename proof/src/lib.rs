@@ -4,9 +4,12 @@
 //! and `tests/vectors/proofs-v1.json` holds both to the same bytes.
 
 pub mod aggregation;
+pub mod field;
 pub mod json;
 pub mod plan;
+pub mod prio3;
 pub mod publish;
+mod xof;
 
 use sha2::{Digest, Sha256};
 

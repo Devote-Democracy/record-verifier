@@ -1,18 +1,16 @@
 //! One aggregator's half of the count (SPEC.md 15.5): over exactly the selected ballots, its verifier list, which ballots are
 //! valid by both lists, and its sum of the valid ones.
 
+use crate::field::F;
 use crate::json::{n, obj, s};
-use crate::plan::Plan;
+use crate::plan::{chunk_length, Plan};
+use crate::prio3::{write, Histogram, Mine};
 use crate::{domain, ensure, hash, hex, unhex, Result};
 use hkdf::Hkdf;
-use prio::codec::{Encode, ParameterizedDecode};
-use prio::field::Field128;
-use prio::vdaf::prio3::{Prio3Histogram, Prio3InputShare, Prio3PublicShare, Prio3VerifierShare, Prio3VerifyState};
-use prio::vdaf::xof::{Xof, XofTurboShake128};
-use prio::vdaf::{Aggregator, OutputShare, VerifyTransition};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Add;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Role {
@@ -22,13 +20,17 @@ pub enum Role {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct HalfTable {
+    #[serde(with = "serde_bytes")]
     pub nonce: Vec<u8>,
+    #[serde(with = "serde_bytes")]
     pub public_share: Vec<u8>,
+    #[serde(with = "serde_bytes")]
     pub input_share: Vec<u8>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Half {
     /// The ballot's commitments, canonical JSON: the bytes its digest is of.
+    #[serde(with = "serde_bytes")]
     pub commitments: Vec<u8>,
     /// This aggregator's shares, in the plan's table order.
     pub tables: Vec<HalfTable>,
@@ -51,19 +53,17 @@ pub struct Input {
     /// In C_sel order: by digest.
     pub ballots: Vec<Ballot>,
     /// The other aggregator's verifier list.
+    #[serde(with = "serde_bytes")]
     pub other: Vec<u8>,
 }
 
 struct Tab {
     id: String,
-    vdaf: Prio3Histogram,
-    agg: Vec<Field128>,
+    vdaf: Histogram,
+    agg: Vec<F>,
 }
 /// A ballot's keys for one table: the verify key and the context, which only depend on the stage it was cast in.
 type StageKeys = Vec<([u8; 32], Vec<u8>)>;
-
-type Share = Prio3VerifierShare<Field128, 32>;
-type State = Prio3VerifyState<Field128, 32>;
 
 /// The statement. Its journal is `AggregationJournal` of `src/proofs.ts`.
 pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
@@ -71,8 +71,11 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
     let mut tabs = plan
         .tables
         .iter()
-        .map(|t| Ok(Tab { id: t.id.clone(), vdaf: plan.vdaf(t)?, agg: vec![Field128::from(0u128); plan.cells(t)] }))
-        .collect::<Result<Vec<_>>>()?;
+        .map(|t| {
+            let n = plan.cells(t);
+            Tab { id: t.id.clone(), vdaf: Histogram::new(n, chunk_length(n)), agg: vec![F::ZERO; n] }
+        })
+        .collect::<Vec<_>>();
     let keys: BTreeMap<u64, StageKeys> = input.beacons.iter().map(|(stage, b)| (*stage, stage_keys(*stage, b, &tabs))).collect();
 
     let mut used = BTreeSet::from([input.manifest]);
@@ -112,15 +115,17 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
         for t in &tabs {
             theirs.push(take_entry(&mut other, t)?);
         }
-        let Some(mine) = mine else { continue };
-        let accepted: Option<Vec<OutputShare<Field128>>> =
-            mine.into_iter().zip(theirs).zip(&tabs).zip(keys).map(|(((m, o), t), (_, ctx))| accept(input.role, t, ctx, m, o?)).collect();
-        if let Some(outs) = accepted {
+        let (Some(mine), Some(half)) = (mine, &b.half) else { continue };
+        let accepted = mine.iter().zip(theirs).zip(&tabs).zip(&half.tables).all(|(((m, o), t), h)| {
+            let (Some(theirs), Ok(public)) = (o.and_then(|o| t.vdaf.verifier(o)), h.public_share[..].try_into()) else { return false };
+            let ours = m.verifier();
+            let (a, b) = if input.role == Role::A { (&ours, &theirs) } else { (&theirs, &ours) };
+            t.vdaf.accepts(public, a, b)
+        });
+        if accepted {
             valid += 1;
-            for (t, out) in tabs.iter_mut().zip(&outs) {
-                for (sum, x) in t.agg.iter_mut().zip(out.as_ref()) {
-                    *sum += *x;
-                }
+            for (t, m) in tabs.iter_mut().zip(&mine) {
+                t.agg.iter_mut().zip(&m.row).for_each(|(sum, x)| *sum = sum.add(*x));
             }
         }
     }
@@ -133,7 +138,7 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
         Role::B => ("verify-a", "agg-b", "b"),
     };
     let journal = obj([
-        ("agg", obj(tabs.iter().map(|t| (t.id.clone(), s(agg_hash(agg_name, &t.id, &encode_vec(&t.agg))))))),
+        ("agg", obj(tabs.iter().map(|t| (t.id.clone(), s(agg_hash(agg_name, &t.id, &write(&t.agg))))))),
         ("beacons", obj(input.beacons.iter().map(|(k, b)| (k.to_string(), s(hex(b)))))),
         ("count", n(input.ballots.len())),
         ("csel", s(hex(&csel.finalize()))),
@@ -148,14 +153,6 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
         ("valid", n(valid)),
     ]);
     Ok(journal.bytes())
-}
-
-pub(crate) fn encode_vec(v: &[Field128]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(16 * v.len());
-    for x in v {
-        x.encode(&mut out).expect("a field element always encodes");
-    }
-    out
 }
 
 /// SPEC.md 15.6: `SHA-256("devote-record/agg-a/v1" || 0x00 || t || 0x00 || encoded aggregate share)`.
@@ -212,27 +209,13 @@ fn shares_of(commitments: &[u8], role: Role, tabs: &[Tab]) -> Option<Vec<Vec<u8>
         .collect()
 }
 
-struct Mine {
-    state: State,
-    share: Share,
-    encoded: Vec<u8>,
-    public_share: Vec<u8>,
-}
-
 /// verify_init for every table, or None when a share doesn't decode: then all the ballot's entries are 0x00.
 fn verify_init(role: Role, tabs: &[Tab], keys: &StageKeys, half: &Half) -> Option<Vec<Mine>> {
     let id = if role == Role::A { 0 } else { 1 };
     tabs.iter()
         .zip(keys)
         .zip(&half.tables)
-        .map(|((t, (vk, ctx)), h)| {
-            let nonce: &[u8; 16] = h.nonce.as_slice().try_into().ok()?;
-            let public = Prio3PublicShare::get_decoded_with_param(&t.vdaf, &h.public_share).ok()?;
-            let input = Prio3InputShare::get_decoded_with_param(&(&t.vdaf, id), &h.input_share).ok()?;
-            let (state, share) = t.vdaf.verify_init(vk, ctx, id, &(), nonce, &public, &input).ok()?;
-            let encoded = share.get_encoded().ok()?;
-            Some(Mine { state, share, encoded, public_share: h.public_share.clone() })
-        })
+        .map(|((t, (vk, ctx)), h)| t.vdaf.verify_init(id, vk, ctx, h.nonce[..].try_into().ok()?, h.public_share[..].try_into().ok()?, &h.input_share))
         .collect()
 }
 
@@ -241,38 +224,11 @@ fn take_entry<'a>(list: &mut &'a [u8], t: &Tab) -> Result<Option<&'a [u8]>> {
     let (flag, rest) = list.split_first().ok_or("the other aggregator's list is too short")?;
     let len = match flag {
         0 => 0,
-        1 => 16 * t.vdaf.verifier_len() + 32,
+        1 => t.vdaf.encoded_len(),
         _ => return Err("the other aggregator's list is malformed".into()),
     };
     ensure(rest.len() >= len, "the other aggregator's list is too short")?;
     let (entry, rest) = rest.split_at(len);
     *list = rest;
     Ok((*flag == 1).then_some(entry))
-}
-
-/// Whether both aggregators accept (15.5), which each can tell alone: the proof check passes over both verifier shares, and each
-/// one's corrected joint randomness seed is the verifier message. Returns our output share.
-fn accept(role: Role, t: &Tab, ctx: &[u8], mine: Mine, theirs: &[u8]) -> Option<OutputShare<Field128>> {
-    let other = Share::get_decoded_with_param(&mine.state, theirs).ok()?;
-    let their_part = &theirs[theirs.len() - 32..];
-    let shares = if role == Role::A { [mine.share, other] } else { [other, mine.share] };
-    let message = t.vdaf.verifier_shares_to_message(ctx, &(), shares).ok()?;
-    let theirs_at = if role == Role::A { 32 } else { 0 };
-    // their view: the public share, with their own part in place of the one it gives for them
-    let mut parts = mine.public_share;
-    parts[theirs_at..theirs_at + 32].copy_from_slice(their_part);
-    if joint_rand_seed(ctx, &parts).as_slice() != message.get_encoded().ok()?.as_slice() {
-        return None;
-    }
-    match t.vdaf.verify_next(ctx, mine.state, message).ok()? {
-        VerifyTransition::Finish(out) => Some(out),
-        VerifyTransition::Continue(..) => None,
-    }
-}
-
-/// The draft's joint_rand_seed (7.2.6) over the encoded parts: usage 6 of algorithm 4 (Prio3Histogram), version 18.
-fn joint_rand_seed(ctx: &[u8], parts: &[u8]) -> Vec<u8> {
-    let mut x = XofTurboShake128::init(&[0; 32], &[&[18, 0, 0, 0, 0, 4, 0, 6], ctx]);
-    x.update(parts);
-    x.into_seed().as_ref().to_vec()
 }

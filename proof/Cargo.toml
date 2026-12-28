@@ -7,14 +7,17 @@ description = "The statements the count's proofs prove (SPEC.md 15.12), as plain
 
 [dependencies]
 hkdf = "=0.12.4"
-# Prio3 for prio3-bound-v1: its Prio3Histogram gives draft-irtf-cfrg-vdaf-22's test vectors byte for byte.
-prio = { version = "=0.18.1", default-features = false }
+keccak = "=0.2.4"
 serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
 serde_json = { version = "=1.0.154", features = ["raw_value"] }
 sha2 = "=0.10.9"
 
 [dev-dependencies]
+# The reference the ballot check is held to.
+prio = { version = "=0.18.1", default-features = false }
 hex = "0.4"
+postcard = { version = "1", features = ["use-std"] }
 
 [profile.dev]
 opt-level = 2

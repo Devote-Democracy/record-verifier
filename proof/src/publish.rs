@@ -1,14 +1,14 @@
 //! B's publishing step (SPEC.md 15.6): the published totals and tables are the disclosure rules applied to TA + TB.
 
 use crate::aggregation::agg_hash;
+use crate::field::F;
 use crate::json::{n, obj, s, Json};
 use crate::plan::{Level, Plan};
+use crate::prio3::read;
 use crate::{ensure, hash, hex, Result};
-use prio::codec::Decode;
-use prio::field::Field128;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use std::io::Cursor;
+use std::ops::Add;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Input {
@@ -45,7 +45,7 @@ pub fn publish(input: &Input) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut cells = Vec::with_capacity(count);
     for (i, t) in plan.tables.iter().enumerate() {
         let (a, b) = (decode(&input.ta[i], plan.cells(t))?, decode(&input.tb[i], plan.cells(t))?);
-        let sum = a.into_iter().zip(b).map(|(a, b)| u128::from(a + b)).collect::<Vec<_>>();
+        let sum = a.into_iter().zip(b).map(|(a, b)| a.add(b).value()).collect::<Vec<_>>();
         ensure(sum.iter().all(|x| *x <= input.valid as u128), "a cell exceeds the valid ballots: the shares are corrupt")?;
         let sum: Vec<u64> = sum.into_iter().map(|x| x as u64).collect();
         ensure(sum.iter().sum::<u64>() == input.valid, "a table doesn't sum to the valid ballots: the shares are corrupt")?;
@@ -121,10 +121,9 @@ pub fn publish(input: &Input) -> Result<(Vec<u8>, Vec<u8>)> {
     Ok((journal.bytes(), result))
 }
 
-fn decode(bytes: &[u8], cells: usize) -> Result<Vec<Field128>> {
+fn decode(bytes: &[u8], cells: usize) -> Result<Vec<F>> {
     ensure(bytes.len() == 16 * cells, "an aggregate share has the wrong length")?;
-    let mut c = Cursor::new(bytes);
-    (0..cells).map(|_| Field128::decode(&mut c).map_err(|e| e.to_string())).collect()
+    read(bytes).ok_or("an aggregate share doesn't decode".into())
 }
 
 fn counts(plan: &Plan, g: &[u64]) -> Json {
