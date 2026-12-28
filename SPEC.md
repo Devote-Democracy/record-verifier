@@ -775,8 +775,9 @@ From public data alone, a verifier checks:
   - Each table, its rows plus its remainder, sums to `valid`.
   - The `marginals` flag agrees with the published numbers.
 - **The disclosure rules.** Every published group, and every remainder, passes `sdc-kl-v1`.
-- **The receipts.** Each receipt verifies against its image id, and its outputs equal the entry's. This needs
-  a RISC Zero verifier, which this package doesn't include.
+- **The receipts.** Each receipt verifies against its image id, and its outputs equal the entry's. `checkReceipts` does this for every
+  stage, each `selection` going on from an earlier one's. It needs a RISC Zero verifier, which this package doesn't include:
+  `record-verify receipts` uses `count_prover` from `proof/zkvm`.
 
 **What it doesn't show:**
 - which ballots were selected (by design: that would show whether a ballot counted);

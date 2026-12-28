@@ -51,14 +51,16 @@ npx record-verify recount --base <tiles URL> --key <log verifier key> --manifest
 npx record-verify received --base <tiles URL> --key <log verifier key> --manifest <leaf index> --audit
 npx record-verify check    --base <tiles URL> --key <log verifier key> --manifest <leaf index> --record <file> --label-secret-file <file>
 npx record-verify tally    --base <tiles URL> --key <log verifier key> --manifest <leaf index>
+npx record-verify receipts --base <tiles URL> --key <log verifier key> --prover <path to count_prover>
 ```
 
 `log` downloads every entry, checks each is canonical and valid and that they hash to the signed
 checkpoint, and lists the stages. `recount` recounts one stage and compares it with the published tally.
 Stages under `bound-record-v1` (SPEC.md section 14) have no rows to recount: `received` checks the stage's
 rules and, with `--audit`, every shard against the root; `check` reads your own record against it.
-`tally` checks such a stage's result (SPEC.md section 15). Its RISC Zero receipts need a
-RISC Zero verifier, which this package doesn't include.
+`tally` checks such a stage's result (SPEC.md section 15), and `receipts` the proofs behind it, for every stage or for one
+(`--manifest`). This package has no RISC Zero verifier, so `receipts` runs `count_prover`: build it with `cargo build --release` in
+`proof/zkvm`. The programs it holds the receipts to are in `proof/programs`, and `proof/programs.sh check` rebuilds them from source.
 
 ## Develop
 

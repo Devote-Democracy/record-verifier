@@ -8,31 +8,37 @@
  *   record-verify check    --base <url> --key <verifier key> --manifest <leaf index> --record <file>
  *                          (--label-secret-file <file> | --chain-key-file <file>) [--device-epoch <n>]
  *   record-verify tally    --base <url> --key <verifier key> --manifest <leaf index>
+ *   record-verify receipts --base <url> --key <verifier key> --prover <path to count_prover> [--manifest <leaf index>]
  *
  * recount is for reveal-and-count-v1 stages. A bound-record-v1 stage publishes nothing per ballot:
  * received checks its rules (and with --audit fetches every shard and checks it against the root),
  * and check reads your own record against it (SPEC.md section 14). Keep the secret files private.
  * tally checks a prio3-bound-v1 stage's published result against its table plan and the disclosure rules
- * (SPEC.md section 15); its proofs need a RISC Zero verifier, which this tool doesn't include.
+ * (SPEC.md section 15). receipts checks the proofs behind that result, or behind every stage's: that the right ballots were
+ * selected, each was checked, and the published numbers are their sum. It needs a RISC Zero verifier: count_prover, which you
+ * build from this repository (`cargo build --release` in proof/zkvm; proof/README.md says how to check the programs in it).
  *
  * --base is where the log's tiles are served (the record's public bucket or a mirror).
  * --key is the log's published verifier key (name+keyid+base64).
  */
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
+import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     base: { type: 'string' }, key: { type: 'string' }, manifest: { type: 'string' }, origin: { type: 'string' }, audit: { type: 'boolean' },
-    record: { type: 'string' }, 'label-secret-file': { type: 'string' }, 'chain-key-file': { type: 'string' }, 'device-epoch': { type: 'string' },
+    record: { type: 'string' }, 'label-secret-file': { type: 'string' }, 'chain-key-file': { type: 'string' }, 'device-epoch': { type: 'string' }, prover: { type: 'string' },
   },
 })
 const command = positionals[0]
-if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check', 'tally'].includes(command)) {
-  console.error('usage: record-verify <log|recount|received|check|tally> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
+if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check', 'tally', 'receipts'].includes(command)) {
+  console.error('usage: record-verify <log|recount|received|check|tally|receipts> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
   process.exit(2)
 }
 
@@ -58,6 +64,37 @@ if (command === 'log') {
   if (tally?.result === 'counted') console.log(`Counted: ${tally.valid} valid, ${tally.invalid} invalid. Totals: ${JSON.stringify(tally.totals)}. Marginals: ${tally.marginals}.`)
   else if (tally) console.log(`No result: ${tally.reason}.`)
   process.exit(issues.some((i) => i.severity === 'error') ? 1 : 0)
+} else if (command === 'receipts') {
+  if (!values.prover) { console.error('receipts needs --prover <path to count_prover> (see the file header)'); process.exit(2) }
+  const prover = values.prover
+  const ids = new Map(execFileSync(prover, ['ids'], { encoding: 'utf8' }).trim().split('\n').map((l) => l.split(' ') as [string, string]))
+  const dir = mkdtempSync(join(tmpdir(), 'record-verify-'))
+  let results
+  try {
+    results = await checkReceipts(log.entries, {
+      ...(values.manifest ? { manifests: [manifestIndex()] } : {}),
+      async fetch(uri) {
+        if (!/^https:\/\//.test(uri)) return fetcher(uri)
+        const res = await fetch(uri)
+        if (!res.ok) throw new Error(`${uri}: ${res.status}`)
+        return new Uint8Array(await res.arrayBuffer())
+      },
+      async open(statement, file) {
+        const path = join(dir, 'receipt')
+        writeFileSync(path, file)
+        let said: string
+        try { said = execFileSync(prover, ['check', statement, path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) } catch (e) { throw new Error(String((e as { stderr?: string }).stderr ?? e).trim()) }
+        return { journal: new TextEncoder().encode(said.replace(/\n$/, '')), imageId: ids.get(statement)! }
+      },
+    })
+  } finally { rmSync(dir, { recursive: true }) }
+  if (!results.length) console.log('No stage has a tally entry yet.')
+  for (const r of results) {
+    console.log(`Stage ${r.manifest}: ${r.problems.length ? 'its receipts do NOT show its result' : 'its receipts hold, and show its result'}.`)
+    for (const p of r.problems) console.log(`  error: ${p}`)
+    for (const n of r.notes) console.log(`  note: ${n}`)
+  }
+  process.exit(results.some((r) => r.problems.length) ? 1 : 0)
 } else if (command === 'received' || command === 'check') {
   const index = manifestIndex()
   const { received, issues } = checkReceivedStage(log.entries, index)

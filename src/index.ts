@@ -76,3 +76,4 @@ export {
   planHash, disclosureHash, resultHash, headsHash, delegationHash, delegationFacts, journalBytes, expectedJournals, checkSelection,
   type AggregationJournal, type DelegationFacts, type PublishJournal, type SelectionFacts, type SelectionJournal, type SelectionPoint,
 } from './proofs.ts'
+export { checkReceipts, type ReceiptChecks, type StageReceipts } from './receipts.ts'
