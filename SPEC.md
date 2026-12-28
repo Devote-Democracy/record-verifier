@@ -1348,11 +1348,16 @@ of after the vote.
 SHA-256 of a public file naming the image's source commit, its build record and the firmware versions the chip makers endorse;
 `log` is the SHA-256 of the log's origin line.
 
-**Reading it** (`machineList`): at a finalised block, from at least two nodes run by different people, which must agree on the block's
-hash and on the answer. The code at the address must be the published contract's.
+**Reading it** (`machineList`): at a finalised block, from at least two nodes run by different people. Every node that answers must
+agree on the block's hash and on the answer; one more than 96 blocks behind the newest doesn't count. The code at the address must be the published contract's.
 
 **What anyone can check** (`checkStageMachines`): each role's image, as the stage's manifest attests it (15.11), was on the list and
 counting when the stage opened.
+
+**Checking the log against it** (`compareContract`): the root written for the log is the root of the log's first `size` entries. A
+fingerprint of more entries than the log shows means the copy being read is old or cut short. These fingerprints aren't entries in
+the log: the contract is where they are read. They are written about once a day and after a stage opens or closes, only of
+checkpoints every witness has signed.
 
 **What this doesn't show.** The list doesn't judge an image: whoever holds the owner's key can list a bad one, and the 14 days are what
 lets people see it coming. `checkStageMachines` reads an attestation, it doesn't check its signature. A machine changed for another while
@@ -1373,6 +1378,8 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **2026-12-28:** the log checked against its fingerprint in the contract (section 21): `compareContract`. No format changes.
 
 - **2026-12-28:** copies of the log (section 2): `readLogFrom`, `compareCopy`. No format changes.
 

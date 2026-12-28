@@ -1,11 +1,13 @@
 import { fromBase64Url, fromHex, toHex } from './bytes.ts'
 import type { Envelope } from './envelope.ts'
 import { sha256 } from './hash.ts'
+import { rootHash } from './merkle.ts'
+import type { LogSnapshot } from './tiles.ts'
 
 /**
  * The machine list on Ethereum (SPEC.md section 21): which images may run each role of a vote, and from when. An image counts
  * only 14 days after it is listed, and stops the moment it is withdrawn. This reads the contract over JSON-RPC, at the last
- * finalised block, from nodes that must all agree. `fetch` only, so it runs anywhere.
+ * finalised block, from nodes that must agree. `fetch` only, so it runs anywhere.
  */
 
 export type MachineRole = 'a' | 'b' | 'intake' | 'v' | 'r'
@@ -29,12 +31,17 @@ export type LogHead = { size: number; at: number; root: string }
 export type MachineListConfig = {
   /** The contract's address on mainnet. */
   address: string
-  /** Ethereum JSON-RPC endpoints, at least one; all must give the same answer. Use two run by different people. */
+  /** Ethereum JSON-RPC endpoints, at least one; every one that answers must give the same answer. Use several, run by different people. */
   rpcs: string[]
+  /** How many must answer (default: all). The rest may be down; none may disagree. */
+  need?: number
   /** SHA-256 (hex) of the contract's runtime code, as built from its public source: another contract at the address is refused. */
   codeSha256: string
   fetch?: typeof fetch
 }
+
+/** How far behind the newest a node's finalised block may be: three epochs, about 20 minutes. An older one would hide a withdrawal. */
+const MAX_LAG = 96
 
 const HEX32 = /^[0-9a-f]{64}$/
 const word = (hex: string, i: number) => hex.slice(i * 64, i * 64 + 64)
@@ -63,26 +70,49 @@ export function machineList(c: MachineListConfig) {
     return r.result
   }
 
-  /** The block every node is asked about: the oldest one they have all finalised, which they must all know by the same hash. */
-  let settled: Promise<string> | undefined
-  const block = () => (settled ??= (async () => {
-    const heads = await Promise.all(c.rpcs.map(async (u) => Number((await rpc(u, 'eth_getBlockByNumber', ['finalized', false])).number)))
-    const at = `0x${Math.min(...heads).toString(16)}`
-    const hashes = await Promise.all(c.rpcs.map(async (u) => String((await rpc(u, 'eth_getBlockByNumber', [at, false])).hash).toLowerCase()))
-    if (new Set(hashes).size !== 1) throw new Error('Ethereum nodes disagree on a finalised block')
-    const codes = await Promise.all(c.rpcs.map((u) => rpc(u, 'eth_getCode', [c.address, at])))
-    for (const code of codes) {
-      if (toHex(await sha256(fromHex(String(code).replace(/^0x/, '')))) !== c.codeSha256) throw new Error('the code at the contract\'s address is not the published contract')
+  const need = c.need ?? c.rpcs.length
+  if (!Number.isInteger(need) || need < 1 || need > c.rpcs.length) throw new Error('need: from 1 to the number of endpoints')
+
+  /** The answers of the nodes that gave one: at least `need`, or an error naming why. */
+  async function ask<T>(urls: string[], one: (url: string) => Promise<T>): Promise<{ url: string; value: T }[]> {
+    const got = await Promise.allSettled(urls.map(one))
+    const out = got.flatMap((g, i) => (g.status === 'fulfilled' ? [{ url: urls[i]!, value: g.value }] : []))
+    if (out.length < need) {
+      const why = got.flatMap((g) => (g.status === 'rejected' ? [(g.reason as Error).message] : []))
+      throw new Error(`only ${out.length} of the ${need} Ethereum nodes needed answered: ${why.join('; ')}`)
     }
-    return at
+    return out
+  }
+  const same = <T,>(got: { value: T }[], problem: string): T => {
+    if (new Set(got.map((g) => g.value)).size !== 1) throw new Error(problem)
+    return got[0]!.value
+  }
+
+  /** The block every node is asked about: the oldest one they have all finalised, which they must all know by the same hash. */
+  let settled: Promise<{ at: string; urls: string[] }> | undefined
+  const block = () => (settled ??= (async () => {
+    const heads = await ask(c.rpcs, async (u) => {
+      const n = Number((await rpc(u, 'eth_getBlockByNumber', ['finalized', false])).number)
+      if (!Number.isSafeInteger(n) || n < 0) throw new Error(`${u}: a bad block number`)
+      return n
+    })
+    const newest = Math.max(...heads.map((h) => h.value))
+    const current = heads.filter((h) => newest - h.value <= MAX_LAG)
+    if (current.length < need) throw new Error(`only ${current.length} of the ${need} Ethereum nodes needed are up to date`)
+    const at = `0x${Math.min(...current.map((h) => h.value)).toString(16)}`
+    const hashes = await ask(current.map((h) => h.url), async (u) => String((await rpc(u, 'eth_getBlockByNumber', [at, false])).hash).toLowerCase())
+    same(hashes, 'Ethereum nodes disagree on a finalised block')
+    const codes = await ask(hashes.map((h) => h.url), async (u) => toHex(await sha256(fromHex(String(await rpc(u, 'eth_getCode', [c.address, at])).replace(/^0x/, '')))))
+    if (codes.some((code) => code.value !== c.codeSha256)) throw new Error('the code at the contract\'s address is not the published contract')
+    return { at, urls: codes.map((k) => k.url) }
   })().catch((e) => { settled = undefined; throw e }))
 
   async function call(data: string, words: number): Promise<string> {
-    const at = await block()
-    const got = await Promise.all(c.rpcs.map(async (u) => String(await rpc(u, 'eth_call', [{ to: c.address, data: `0x${data}` }, at])).toLowerCase().replace(/^0x/, '')))
-    if (new Set(got).size !== 1) throw new Error('Ethereum nodes disagree on the contract\'s answer')
-    if (got[0]!.length !== words * 64 || !/^[0-9a-f]*$/.test(got[0]!)) throw new Error('the contract\'s answer has the wrong shape')
-    return got[0]!
+    const { at, urls } = await block()
+    const got = await ask(urls, async (u) => String(await rpc(u, 'eth_call', [{ to: c.address, data: `0x${data}` }, at])).toLowerCase().replace(/^0x/, ''))
+    const answer = same(got, 'Ethereum nodes disagree on the contract\'s answer')
+    if (answer.length !== words * 64 || !/^[0-9a-f]*$/.test(answer)) throw new Error('the contract\'s answer has the wrong shape')
+    return answer
   }
   const b32 = (h: string) => { if (!HEX32.test(h)) throw new Error('32 bytes of hex'); return h }
 
@@ -109,6 +139,23 @@ export function machineList(c: MachineListConfig) {
 }
 
 export type MachineList = Pick<ReturnType<typeof machineList>, 'machine'>
+
+/** A log's name in the contract: SHA-256 (hex) of its origin line. */
+export const contractLogId = async (origin: string): Promise<string> => toHex(await sha256(new TextEncoder().encode(origin)))
+
+/**
+ * A log against the newest fingerprint of it on Ethereum. `none`: none written yet. `same`: the log holds what was written, at
+ * `size` entries. `ahead`: Ethereum has more entries than this copy of the log, so the copy is old or has been cut short.
+ * `differs`: the log was rewritten.
+ */
+export type ContractComparison = { state: 'none' } | { state: 'same' | 'ahead' | 'differs'; size: number; at: number }
+export async function compareContract(log: Pick<LogSnapshot, 'checkpoint' | 'leafHashes'>, contract: { head(log: string): Promise<LogHead | null> }): Promise<ContractComparison> {
+  const h = await contract.head(await contractLogId(log.checkpoint.origin))
+  if (!h) return { state: 'none' }
+  const { size, at } = h
+  if (size > log.checkpoint.size) return { state: 'ahead', size, at }
+  return { state: toHex(await rootHash(log.leafHashes.slice(0, size))) === h.root ? 'same' : 'differs', size, at }
+}
 
 /** Why a listing doesn't allow an image at a time (seconds), or null when it does. */
 export function machineProblem(l: MachineListing | null, at: number): string | null {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { attestedImage, checkStageMachines, machineList, machineProblem, MACHINE_ROLE_IDS, MACHINE_SELECTORS, type MachineList } from '../src/index.ts'
+import { attestedImage, checkStageMachines, compareContract, leafHash, machineList, machineProblem, MACHINE_ROLE_IDS, MACHINE_SELECTORS, rootHash, sha256, toHex, type MachineList } from '../src/index.ts'
 
 const CODE = '6001600255'
 const codeSha256 = createHash('sha256').update(Buffer.from(CODE, 'hex')).digest('hex')
@@ -20,7 +20,7 @@ const good = (): Node => ({
     [MACHINE_SELECTORS.rootAt + log + w(57)]: root,
   },
 })
-function list(nodes: Node[], asked: string[] = []) {
+function list(nodes: Node[], asked: string[] = [], need?: number) {
   const f = (async (url: string, init: { body: string }) => {
     const n = nodes[Number(new URL(url).hostname.slice(1, 2))]!
     const { method, params } = JSON.parse(init.body)
@@ -31,7 +31,7 @@ function list(nodes: Node[], asked: string[] = []) {
       : method === 'eth_getCode' ? `0x${n.code ?? CODE}` : `0x${n.answers[params[0].data.slice(2)] ?? '0'.repeat(64 * words)}`
     return new Response(JSON.stringify({ result }))
   }) as unknown as typeof fetch
-  return machineList({ address, codeSha256, rpcs: nodes.map((_, i) => `https://n${i}.example`), fetch: f })
+  return machineList({ address, codeSha256, rpcs: nodes.map((_, i) => `https://n${i}.example`), fetch: f, ...(need === undefined ? {} : { need }) })
 }
 
 test('reads a listing and a log\'s fingerprints, all at the oldest block every node has finalised', async () => {
@@ -82,4 +82,32 @@ test('a stage\'s machines are checked by role at the moment it opened', async ()
   assert.deepEqual(r.map((x) => [x.role, x.problem]), [['a', null], ['b', 'is not on the list'], ['intake', 'has no attestation naming its image'], ['v', null]])
   assert.match((await at(T0 + 13 * DAY, { a: named }))[0]!.problem!, /counts only from/)
   assert.deepEqual((await at(T0, {})).map((x) => x.role), ['a', 'b', 'intake'], 'no V without release-v1')
+})
+
+test('nodes may be down as long as enough answer, and none may disagree', async () => {
+  const urls = (nodes: Node[], need?: number) => list(nodes, [], need)
+  const down = { ...good(), error: 'busy' }
+  assert.deepEqual(await urls([good(), down, good()], 2).head(log), { size: 57, at: T0, root })
+  await assert.rejects(urls([good(), down, down], 2).head(log), /only 1 of the 2 .*busy/)
+  await assert.rejects(urls([good(), good(), { ...good(), hash: '0xbb' }], 2).head(log), /disagree/, 'two that agree don\'t outvote a third')
+  const old = { ...good(), finalized: 3 }
+  assert.deepEqual(await urls([{ ...good(), finalized: 200 }, { ...good(), finalized: 190 }, old], 2).head(log), { size: 57, at: T0, root }, 'an old node is left out')
+  await assert.rejects(urls([{ ...good(), finalized: 200 }, old], 2).head(log), /up to date/)
+  for (const need of [0, 3, 1.5]) assert.throws(() => urls([good(), good()], need), /need/)
+})
+
+test('a log is held to its fingerprint on Ethereum: the same, cut short, or rewritten', async () => {
+  const origin = 'log.example/v1'
+  const leaves = await Promise.all(Array.from({ length: 9 }, (_, i) => leafHash(new Uint8Array([i]))))
+  const snapshot = (l: Uint8Array[]) => ({ checkpoint: { origin, size: l.length, rootHash: new Uint8Array(32), extensions: [] }, leafHashes: l })
+  const at = async (size: number) => {
+    const r = toHex(await rootHash(leaves.slice(0, size)))
+    return { head: async (id: string) => (id === toHex(await sha256(new TextEncoder().encode(origin))) ? { size, at: T0, root: r } : null) }
+  }
+  assert.deepEqual(await compareContract(snapshot(leaves), await at(9)), { state: 'same', size: 9, at: T0 })
+  assert.equal((await compareContract(snapshot(leaves), await at(6)) as { state: string }).state, 'same', 'an older fingerprint still holds')
+  assert.equal((await compareContract(snapshot(leaves.slice(0, 5)), await at(6)) as { state: string }).state, 'ahead')
+  const changed = [...leaves]; changed[2] = leaves[3]!
+  assert.equal((await compareContract(snapshot(changed), await at(6)) as { state: string }).state, 'differs')
+  assert.deepEqual(await compareContract(snapshot(leaves), { head: async () => null }), { state: 'none' })
 })

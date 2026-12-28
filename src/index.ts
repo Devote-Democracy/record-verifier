@@ -68,6 +68,6 @@ export {
 } from './builds.ts'
 export { REGISTRY_HEAD_SCHEME, registryHeadPayload, registryHeadSigned, registryHeads, checkRegistryHeads, type RegistryHeadBody } from './registry.ts'
 export {
-  machineList, machineProblem, attestedImage, checkStageMachines, imageHex, MACHINE_ROLE_IDS, MACHINE_SELECTORS,
-  type MachineRole, type MachineListing, type LogHead, type MachineListConfig, type MachineList,
+  machineList, machineProblem, attestedImage, checkStageMachines, contractLogId, compareContract, imageHex, MACHINE_ROLE_IDS, MACHINE_SELECTORS,
+  type MachineRole, type MachineListing, type ContractComparison, type LogHead, type MachineListConfig, type MachineList,
 } from './machines.ts'
