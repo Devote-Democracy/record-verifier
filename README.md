@@ -70,7 +70,7 @@ npm run build      # dist/
 
 ## Status
 
-Draft 19 of the format, 2026-12-28. Its tally schemes `prio3-bound-v1` and `prio3-bound-sha256-v1` wait on the external cryptography
+Draft 20 of the format, 2026-12-28. Its tally schemes `prio3-bound-v1` and `prio3-bound-sha256-v1` wait on the external cryptography
 review. No stage's tally has been published yet. The format may still
 change until the first real vote; after that, changes come as new scheme ids or envelope versions
 (SPEC.md section 13).

@@ -8,6 +8,8 @@ What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover 
   general library (`prio`) under both hashes (SPEC.md 15.13), and to the draft's own vectors.
 - `src/rules.rs`: the account rules, which decide which of a label's ballots counts. `tests/rules.rs` replays the reference's own
   histories (`../tests/vectors/rules-v1.json.gz`) and compares the whole state after every step. `selection` will be built on it.
+- `src/rlog.rs`: the registry's log as `selection` will read it (SPEC.md 15.14), opened by its commitments, with no decryption.
+  `tests/rlog.rs` holds it to a log the registry's own code wrote.
 - `zkvm/`: the RISC Zero programs around those statements, and `count_prover`, which runs or proves them.
 - **Not here yet:** `selection` itself (reading the registration log and committing to the ballots chosen), and a build
   of `zkvm/` that gives everyone the same image ids.

@@ -9,6 +9,7 @@ pub mod json;
 pub mod plan;
 pub mod prio3;
 pub mod publish;
+pub mod rlog;
 pub mod rules;
 pub mod xof;
 

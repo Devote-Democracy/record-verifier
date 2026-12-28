@@ -1,12 +1,12 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 19**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 20**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
 draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
 draft 15 adds the registry's anchored heads (section 19); draft 16 approved app builds (section 20); draft 17 the machine list on
-Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13).
+Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -924,7 +924,7 @@ this package to the same bytes. `H(name, x)` is `SHA-256("devote-record/" || nam
 `result` is over the `tally` body's `result`, `reason`, `valid`, `invalid`, `totals`, `tables`, `disclosureReport` and `marginals`, those
 it has.
 
-**`selection`** isn't specified yet: it replays the registration log.
+**`selection`** isn't specified yet: it replays the registry's log, whose entries 15.14 specifies.
 
 ### 15.13 The tally with SHA-256 (`prio3-bound-sha256-v1`)
 
@@ -960,6 +960,34 @@ external cryptography review.**
 
 **Mixing.** A bill's stages may use either scheme. A ballot is made, checked, counted and read back with the hash of the stage it was
 cast in: a carry keeps its own, and so does an instruction's part (17.3), which was made for its carrier stage.
+
+### 15.14 The registry's log, as a proof reads it
+
+A replays the registry's log (section 19) to decide which ballots count, and `selection` has to prove that it did. The log is sealed, and
+undoing AES in a proof costs far more than the replay. So the chain commits to what each entry **says**, beside its ciphertext.
+
+Entries are numbered from 1. Each has a time `at` (ms) and the hash `prev` of the one before (32 zero bytes for the first), and is one of:
+
+**A committed entry.** `plain = salt (32 random bytes) || JCS(the entry) || spaces`, padded to a multiple of 512 bytes. The entry's JSON
+repeats its time as `at`.
+```
+commit = SHA-256("devote-registry/log-commit/v1" || 0x00 || plain)
+sealed = 0x03 || keyId (8) || commit || iv (12) || AES-256-GCM(log key, iv, aad, plain)
+aad    = "devote-registry/log-entry/v2" || 0x00 || keyId || commit
+hash   = SHA-256("devote/vote-registry/log/v2" || 0x00 || be64(seq) || be64(at) || prev || commit || SHA-256(sealed))
+```
+**A key entry**, whenever the registry draws a new log key: `sealed` is `0x01 || keyId (8) || enc (1120) || ct`, the log key wrapped to A's
+X-Wing key, and `hash = SHA-256("devote/vote-registry/log/v1" || 0x00 || JCS({ at, prev, sealed, seq }))`, with `sealed` in base64url.
+
+- **A MUST** check, when it opens an entry, that `commit` is of what it opened and that the JSON's `at` is the entry's. It MUST stop on an
+  entry that fails.
+- **A proof** takes `plain` and `SHA-256(sealed)`, computes the hash, and never sees the log key. It passes over a key entry only because
+  the hashed bytes say that it is one.
+- The salt keeps a commitment from confirming a guess at the entry. The padding keeps an entry's length from telling its kind.
+- One entry an hour covers every account. It names an account's devices only when they changed since the hour before.
+
+Logs written before this form have entries hashed as ciphertext (first byte `0x02`). They stay readable to A, and a proof can't cover
+them. `proof/src/rlog.rs` reads the committed form; `tests/vectors/rlog-v2.json` is a log the registry's own code wrote.
 
 ## 16. The hidden cutoff (`hidden-cutoff-v1`)
 
@@ -1448,6 +1476,9 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 20 (2026-12-28):** the registry's log, as a proof reads it (15.14). Nothing in this record's own entries changes: section 19's heads
+  are hashes of that log's entries in either form.
 
 - **Draft 19 (2026-12-28):** the tally with SHA-256 as Prio3's hash (15.13): schemes `prio3-bound-sha256-v1` and `-v2`, for new stages. Stages
   under `prio3-bound-v1` and `-v2` keep their hash and their rules. A `tally` entry's `scheme` is its stage's own, which 17.8's stages
