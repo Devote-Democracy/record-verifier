@@ -13,7 +13,10 @@ What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover 
   histories (`../tests/vectors/rules-v1.json.gz`) and compares the whole state after every step.
 - `src/rlog.rs`: the registry's log as `selection` reads it (SPEC.md 15.14), opened by its commitments, with no decryption.
   `tests/rlog.rs` holds it to a log the registry's own code wrote.
-- `zkvm/`: the RISC Zero programs around those statements, and `count_prover`, which runs or proves them.
+- `src/answer.rs`: a statement by its name, on an input's bytes. `count_statement` runs one with no proof, to see why an input is refused.
+  `tests/inputs.rs` holds the inputs' format to ones an aggregator's own code wrote.
+- `zkvm/`: the RISC Zero programs around those statements, and `count_prover`, which proves them. **`count_prover check <statement>
+  <receipt file>`** checks a published receipt and prints its journal.
 - **Not here yet:** a build of `zkvm/` that gives everyone the same image ids.
 
 `cargo test` holds every statement to the reference in `../src` through `../tests/vectors/proofs-v1.json`, and tries the ways a

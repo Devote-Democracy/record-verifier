@@ -1,9 +1,42 @@
 //! The count's proof programs (SPEC.md 15.12), and running them: to count their steps, or for a receipt.
 
 pub use count_methods::{AGGREGATION_ELF, AGGREGATION_ID, PUBLISH_ELF, PUBLISH_ID, SELECTION_ELF, SELECTION_ID};
+use count_proof::answer::{framed, run as statement};
 use risc0_zkvm::{default_executor, default_prover, sha::Digest, ExecutorEnv, ProverOpts, Receipt};
 
 pub type Result<T> = std::result::Result<T, String>;
+
+/// Why there is no answer to a job.
+pub enum Failed {
+    /// The statement refuses the input: it always will.
+    Refused(String),
+    /// Something else went wrong: the same job may work later.
+    Prover(String),
+}
+
+/// A job's answer, framed: the statement run as it is, for the state only its asker gets, and a proof that says the same.
+pub fn answer(name: &str, input: &[u8]) -> std::result::Result<Vec<u8>, Failed> {
+    let program = Program::named(name).ok_or_else(|| Failed::Prover("no such statement".into()))?;
+    let said = statement(name, input).map_err(Failed::Refused)?;
+    let receipt = program.prove(input).map_err(Failed::Prover)?;
+    if receipt.journal.bytes != said.journal {
+        return Err(Failed::Prover("the proof says something else than the statement".into()));
+    }
+    framed(&said, &program.image_id(), &file(&receipt)?).map_err(Failed::Prover)
+}
+
+/// A receipt as its file (SPEC.md 15.7).
+pub fn file(receipt: &Receipt) -> std::result::Result<Vec<u8>, Failed> {
+    borsh::to_vec(receipt).map_err(|e| Failed::Prover(e.to_string()))
+}
+
+/// Checks a receipt file against one of these programs and returns its journal.
+pub fn check(name: &str, file: &[u8]) -> Result<Vec<u8>> {
+    let program = Program::named(name).ok_or("no such statement")?;
+    let receipt: Receipt = borsh::from_slice(file).map_err(|e| format!("not a receipt: {e}"))?;
+    receipt.verify(program.id).map_err(|e| format!("the receipt doesn't hold: {e}"))?;
+    Ok(receipt.journal.bytes)
+}
 
 pub struct Program {
     pub elf: &'static [u8],

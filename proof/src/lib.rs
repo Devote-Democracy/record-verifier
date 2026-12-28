@@ -4,6 +4,7 @@
 //! and `tests/vectors/proofs-v1.json` holds both to the same bytes.
 
 pub mod aggregation;
+pub mod answer;
 pub mod field;
 pub mod json;
 pub mod plan;

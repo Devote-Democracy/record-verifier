@@ -399,6 +399,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a1f4a482976d8fcdf7c3077aace5d52caadd1a736cd79dbceeb339a934c6706"
 dependencies = [
  "borsh-derive",
+ "bytes",
  "cfg_aliases",
 ]
 
@@ -616,6 +617,7 @@ name = "count_prover"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "borsh",
  "count_methods",
  "count_proof",
  "flate2",

@@ -1,12 +1,12 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 23**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 24**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
 draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
 draft 15 adds the registry's anchored heads (section 19); draft 16 approved app builds (section 20); draft 17 the machine list on
-Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14); draft 21 what a hostile half may not do (14.3, 15.5, 15.9); draft 22 what the `selection` receipt states (15.12), and padding leaves it can check (14.3); draft 23 the registry's restatement, where a proof can start (15.14).
+Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14); draft 21 what a hostile half may not do (14.3, 15.5, 15.9); draft 22 what the `selection` receipt states (15.12), and padding leaves it can check (14.3); draft 23 the registry's restatement, where a proof can start (15.14); draft 24 what a receipt's file is (15.7).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -750,6 +750,12 @@ one states:
 - **`aggregation`, twice: A's and B's.** Each aggregator proves that it checked every selected half it holds against the ballot's
   commitment, computed its verifier list honestly, and summed over exactly the valid ballots.
 - **`publish` (B).** It proves that the published totals and tables are 15.6 applied to `TA_t + TB_t`.
+
+A **receipt's file** is the Borsh encoding of a `risc0-zkvm` 3.2 `Receipt`, a succinct one, with its journal in it: about 220 KB whatever the
+size of the stage. `sha256` is over the file's bytes. `uri` is an `https` URL, or a path under the log's own address, where its tiles and
+its shards are (14.4); the files go up before the `tally` entry. To check one, compare its hash, verify it against the image id you
+built yourself (`count_prover check` in `proof/zkvm`), then compare its journal as 15.12 says. The `imageId` in the entry only says which
+build to use: it proves nothing.
 
 **Each result's fields:**
 - **`result: counted`** requires all four receipts and every field except `reason`.
@@ -1578,6 +1584,7 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 24 (2026-12-28):** what a proof's receipt file is, where its `uri` points, and how to check one (15.7). No entry changes.
 - **Draft 23 (2026-12-28):** the registry's restatement (15.14): every account written once when its log takes the committed form, so a `selection`
   proof can start there; `restated` in its journal, and what a checker refuses (15.12). No entry on the record changes, and no stage has published a receipt.
 - **Draft 22 (2026-12-28):** the `selection` receipt (15.12): what it states, where it starts, and when a ballot is applied, including one that arrives before the

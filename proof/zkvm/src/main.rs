@@ -1,7 +1,13 @@
-//! `count_prover <steps|prove> <selection|aggregation|publish> <input.bin>`, or `count_prover ids`. An input is postcard's bytes of the
-//! statement's `Input`. It holds one aggregator's shares: prove only where that aggregator's shares may be.
+//! - `count_prover check <statement> <receipt>`: checks a stage's receipt file and prints its journal. For anyone.
+//! - `count_prover ids`: the programs' image ids.
+//! - `count_prover answer <statement> < input > answer`: proves a job. Exit code 2 if the statement refuses the input.
+//! - `count_prover steps|prove <statement> <input.bin>`: counts a proof's steps, or times it.
+//!
+//! A statement is `selection`, `aggregation` or `publish`, and an input is postcard's bytes of its `Input`. It holds one aggregator's
+//! shares, or which label sent which ballot: prove only where those may be.
 
-use count_prover::Program;
+use count_prover::{answer, check, Failed, Program};
+use std::io::{Read, Write};
 use std::time::Instant;
 
 fn main() -> Result<(), String> {
@@ -11,6 +17,22 @@ fn main() -> Result<(), String> {
         ["ids"] => {
             for name in ["selection", "aggregation", "publish"] {
                 println!("{name} {}", Program::named(name).expect("a program").image_id());
+            }
+        }
+        ["check", name, file] => {
+            let journal = check(name, &std::fs::read(file).map_err(|e| e.to_string())?)?;
+            println!("{}", String::from_utf8_lossy(&journal));
+        }
+        ["answer", name] => {
+            let mut input = vec![];
+            std::io::stdin().read_to_end(&mut input).map_err(|e| e.to_string())?;
+            match answer(name, &input) {
+                Ok(a) => std::io::stdout().write_all(&a).map_err(|e| e.to_string())?,
+                Err(Failed::Refused(why)) => {
+                    eprintln!("{why}");
+                    std::process::exit(2);
+                }
+                Err(Failed::Prover(why)) => return Err(why),
             }
         }
         [what @ ("steps" | "prove"), name, file] => {
@@ -28,7 +50,7 @@ fn main() -> Result<(), String> {
             };
             println!("{}", String::from_utf8_lossy(&journal));
         }
-        _ => return Err("steps|prove <selection|aggregation|publish> <input.bin>, or ids".into()),
+        _ => return Err("check <statement> <receipt>, ids, answer <statement>, or steps|prove <statement> <input.bin>".into()),
     }
     Ok(())
 }
