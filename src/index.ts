@@ -67,3 +67,7 @@ export {
   BUILDS_SCHEME, MAX_STAGE_BUILDS, usesBuilds, checkBuildsField, approvedBuilds, buildIndexOf, checkBuilds, type BuildsBody, type AppBuildBody,
 } from './builds.ts'
 export { REGISTRY_HEAD_SCHEME, registryHeadPayload, registryHeadSigned, registryHeads, checkRegistryHeads, type RegistryHeadBody } from './registry.ts'
+export {
+  machineList, machineProblem, attestedImage, checkStageMachines, imageHex, MACHINE_ROLE_IDS, MACHINE_SELECTORS,
+  type MachineRole, type MachineListing, type LogHead, type MachineListConfig, type MachineList,
+} from './machines.ts'

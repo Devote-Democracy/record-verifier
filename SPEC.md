@@ -1,11 +1,12 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 15**, 2026-12-27. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 17**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
 draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
-draft 15 adds the registry's anchored heads (section 19).
+draft 15 adds the registry's anchored heads (section 19); draft 16 approved app builds (section 20); draft 17 the machine list on
+Ethereum (section 21).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -1328,6 +1329,31 @@ can't tell. Catching that rests on checks from outside the app: rebuilding a bui
 attestation of the app, voters checking their recorded vote, and comparing results between builds. How many ballots were refused
 isn't published either.
 
+## 21. The machine list on Ethereum
+
+**Draft: the contract isn't deployed yet.** Sections 15 to 18 rest on programs that prove which image they booted. This list says, in
+a place Devote can't rewrite, which images may run each role and from when, so nobody is asked to trust an image they first hear
+of after the vote.
+
+**The contract** is on Ethereum mainnet, can't be upgraded and takes no money. Its owner can only add to it:
+- `list(role, image, evidence)`: the image counts for that role from **14 days** later. Once per role and image, for good.
+- `withdraw(role, image, reason)`: the image stops counting at once, with a public reason, and can't be listed again.
+- `anchor(log, size, root)`: a log's fingerprint. A log only grows, and a size keeps the first root it was given.
+
+`role` is keccak-256 of `a`, `b`, `intake`, `v` or `r` (the registry); `image` is the image's SHA-256 digest; `evidence` is the
+SHA-256 of a public file naming the image's source commit, its build record and the firmware versions the chip makers endorse;
+`log` is the SHA-256 of the log's origin line.
+
+**Reading it** (`machineList`): at a finalised block, from at least two nodes run by different people, which must agree on the block's
+hash and on the answer. The code at the address must be the published contract's.
+
+**What anyone can check** (`checkStageMachines`): each role's image, as the stage's manifest attests it (15.11), was on the list and
+counting when the stage opened.
+
+**What this doesn't show.** The list doesn't judge an image: whoever holds the owner's key can list a bad one, and the 14 days are what
+lets people see it coming. `checkStageMachines` reads an attestation, it doesn't check its signature. A machine changed for another while
+the stage is open isn't in the manifest. The registry's image isn't either.
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -1343,6 +1369,9 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 17 (2026-12-28):** the machine list on Ethereum (section 21), not deployed yet: `machineList`, `machineProblem`,
+  `checkStageMachines`. No format changes.
 
 - **Draft 16 (2026-12-27):** approved app builds (section 20): scheme `app-builds-v1`, the manifest's `builds`, the `builds` entry, and
   `build` in Intake's blob (15.10). Stages without the scheme are unchanged. `approvedBuilds`, `buildIndexOf`, `checkBuilds`.
