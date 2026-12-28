@@ -6,8 +6,11 @@ What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover 
 - `src/publish.rs`: the published totals and tables are the disclosure rules applied to the two halves.
 - `src/prio3.rs`, `field.rs`, `xof.rs`: the ballot check, written for a prover, where every step costs. The tests hold it to the
   general library (`prio`) and to the draft's own vectors.
+- `src/rules.rs`: the account rules, which decide which of a label's ballots counts. `tests/rules.rs` replays the reference's own
+  histories (`../tests/vectors/rules-v1.json.gz`) and compares the whole state after every step. `selection` will be built on it.
 - `zkvm/`: the RISC Zero programs around those statements, and `count_prover`, which runs or proves them.
-- **Not here yet:** `selection` (which ballots count), and a build of `zkvm/` that gives everyone the same image ids.
+- **Not here yet:** `selection` itself (reading the registration log and committing to the ballots chosen), and a build
+  of `zkvm/` that gives everyone the same image ids.
 
 `cargo test` holds both statements to the reference in `../src` through `../tests/vectors/proofs-v1.json`, and tries the ways a
 prover could cheat. `cargo test --release` in `zkvm/` does the same inside the prover's machine; it needs RISC Zero's tools
