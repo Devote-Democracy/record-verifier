@@ -183,6 +183,10 @@ fn every_step_of_every_history_leaves_the_references_state() {
             r_ext: c[9],
             deleg: c[10] == 1,
         };
+        // every fourth history runs on production's hours
+        if n % 4 == 0 {
+            assert_eq!(cfg, Settings { deleg: cfg.deleg, ..Settings::HOURS });
+        }
         let resolved = yes(&h["resolved"]);
         let env = |pc: bool, devs: Set| Env { old_key_pc: pc, person_devs: devs, resolve: if resolved { Some(&stance) } else { None } };
         let mut a = Account::new(id(&h["vd"]));

@@ -8,6 +8,8 @@ description = "The statements the count's proofs prove (SPEC.md 15.12), as plain
 [dependencies]
 hkdf = "=0.12.4"
 keccak = "=0.2.4"
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "alloc"] }
+postcard = { version = "1", features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 serde_json = { version = "=1.0.154", features = ["raw_value"] }
@@ -20,7 +22,6 @@ base64 = "0.22"
 flate2 = "1"
 hex = "0.4"
 rand_core = "0.10"
-postcard = { version = "1", features = ["use-std"] }
 
 [profile.dev]
 opt-level = 2

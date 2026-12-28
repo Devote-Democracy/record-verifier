@@ -1,12 +1,12 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 21**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 22**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
 draft 8 draws as a whole hour; draft 9 fixes a bound-record stage's manifest (15.11) and Appendix A's value lists; draft 10 adds standing delegation (section 17); draft 11 adds the release of voters' records (`release-v1`, section 18);
 draft 15 adds the registry's anchored heads (section 19); draft 16 approved app builds (section 20); draft 17 the machine list on
-Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14); draft 21 what a hostile half may not do (14.3, 15.5, 15.9).
+Ethereum (section 21); draft 19 a second hash for the tally (`prio3-bound-sha256-v1`, 15.13); draft 20 the form of the registry's log that a proof can read (15.14); draft 21 what a hostile half may not do (14.3, 15.5, 15.9); draft 22 what the `selection` receipt states (15.12), and padding leaves it can check (14.3).
 Earlier stages keep the rules of draft 2 (see the changelog at the end). This document is the single definition of the record's format.
 Devote's own services, and anyone who wants to check Devote, implement from it. The JSON Schemas in
 `schemas/` are normative for entry shapes; this text is normative for everything else.
@@ -745,7 +745,7 @@ One per stage, after its `received` entry. Schema: `tallyPrio3` in `schemas/reco
 
 The **receipts** are RISC Zero receipts. Their image ids are reproducible builds of public code, and 15.12 says exactly what each
 one states:
-- **`selection` (A).** From the registration log head at T, the stage's `received` root and those of earlier stages, it proves
+- **`selection` (A).** From the registry's log and the ballots received, it proves
   that A selected exactly `C_sel`, or that the stage has no result.
 - **`aggregation`, twice: A's and B's.** Each aggregator proves that it checked every selected half it holds against the ballot's
   commitment, computed its verifier list honestly, and summed over exactly the valid ballots.
@@ -938,7 +938,49 @@ this package to the same bytes. `H(name, x)` is `SHA-256("devote-record/" || nam
 `result` is over the `tally` body's `result`, `reason`, `valid`, `invalid`, `totals`, `tables`, `disclosureReport` and `marginals`, those
 it has.
 
-**`selection`** isn't specified yet: it replays the registry's log, whose entries 15.14 specifies.
+**`selection`**, one per stage, A's:
+```json
+{ "v": 1, "statement": "selection", "manifest": <leaf index>, "bill": <billKey>, "stage": <n>, "opens": <hour>, "closes": <hour>, "held": <hours>,
+  "beacon": <hex>, "result": "counted" | "none", "csel"?: <hex>, "count"?: <n>,
+  "received": { "root": <hex>, "shardBits": <n>, "leafCount": <n> },
+  "from": { "accounts": <hex> | null, "bill": <hex> | null, "head": <hex> }, "to": { "accounts": <hex>, "bill": <hex>, "head": <hex> },
+  "heads": <H("proof-heads", [<hex>, ...])> }
+```
+The program replays the registry's log (15.14) from a starting state to the tick that closes the stage, by the account rules, with the stage's
+ballots at the places their arrival times give them. It proves that, given that log and those ballots:
+- `csel` and `count` are over the ballot the rules count for each label, those carried from earlier stages included; or, with `result: none`, the
+  registry was down for too long in the stage and it has no result (`reason: flood`).
+- Every ballot was signed (15.9) by a device that is or was its label's voting device, as the log says.
+- `received` is the tree (14.4) over every label's chain of these ballots, with the late and coercion marks the rules give, and padding made from
+  seeds (14.3). So a ballot A knew of can't be left out of the count and hidden in the tree as padding.
+
+Its members:
+- `stage` is the stage's number in its bill, as the log counts it, and a checker compares it with the manifest's place among the bill's manifests.
+  `opens` and `closes` are whole hours since 1970, from the log, and MUST be the manifest's. `held` is how many hours the stage stayed open past `closes`
+  because the registry was down in it. It isn't on the record otherwise, so a checker shows it when it isn't 0.
+- `beacon` is the stage's (section 16). The program takes T from it.
+- **The log is the published one.** `heads` is over the list of the record's `registry` heads (section 19) that the program passed after `from.head`, in order, the
+  last being `to.head`. The checker computes it from the record. `to.head` is a head at or after the stage's close. Entries after the
+  closing tick are only hashed on to it.
+- **Where it starts.** `from` is all `null`, with 64 zeros for `head`, for a proof that starts at the log's first entry. Otherwise `from.accounts` MUST be the
+  `to.accounts` of another stage's receipt that checks. For a bill's first stage `from.bill` is `null`. For any later stage `from` MUST be the state that the receipt of
+  the bill's stage before it left, `bill` included. So a stage's receipt is only as good as the ones it goes on from, and a checker reads those too.
+- `accounts` is the hash of every account as the closing tick leaves it, without anything a ballot wrote, and of the place in the log; `bill` is the hash of the bill's carried
+  ballots, bound to `accounts`. Both are salted, so neither confirms a guess. What the bytes under them are is the program's own business: a checker
+  only compares hashes.
+
+`checkSelection` does all of this from the journal and the record.
+
+**When a ballot is applied.** A ballot takes its place in the log by its arrival time `at`: after every entry with the same or an earlier time. Ballots with the same time go in order of digest.
+A stage opens for a phone on the hour, and in the log when that hour's tick is written, a little later. A ballot that arrives in between is applied as soon as the
+log has opened its stage, and isn't late. The stage is decided by the tick that closes it, and nothing written later changes it: a ballot that arrives after that tick is linked, late, and
+never applied.
+
+**What it doesn't show:**
+- That a ballot A was sent is there at all, or that `at` is when it arrived. Both are the word of A's and Intake's attested code. A voter's own check shows a ballot missing (14.7), and its late
+  mark.
+- That a leaf's `sealed` view and chain key are right: only the voter can tell, and its check fails if they aren't.
+- Standing delegation. The program reads no instructions yet, so its part of the statement (17.8) is still to come and a `standing-v1` stage has no `selection` receipt.
 
 ### 15.13 The tally with SHA-256 (`prio3-bound-sha256-v1`)
 
@@ -1491,6 +1533,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 22 (2026-12-28):** the `selection` receipt (15.12): what it states, where it starts, and when a ballot is applied, including one that arrives before the
+  registry's log has opened its stage. Padding leaves come from secret seeds (14.3). No entry on the record changes, and no stage has published a receipt.
 - **Draft 21 (2026-12-28):** hostile halves. `epoch`, `seq` and `dseq` fit 32 bits, text is Unicode text, base64url decodes, and an aggregator drops
   a malformed half without stopping (15.9, 17.3). Two labels with one chain key: the first to arrive has the leaf (14.3). `C_sel` is in order of ballot
   digest, then stage, so a copy of another stage's ballot can't stop a count (15.5, 15.12). No entry on the record changes.

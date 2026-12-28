@@ -7,6 +7,8 @@
 //!
 //! Left out, because nothing here reads them: notices, the phone's own record, the shield, and the banner after a queued kill.
 
+use serde::{Deserialize, Serialize};
+
 /// A device, a session, a collective's handle or a ballot's handle, numbered by the caller. 0 is "none".
 pub type Id = u32;
 pub const NONE: Id = 0;
@@ -14,7 +16,7 @@ pub const NONE: Id = 0;
 pub const OWN: Id = 1;
 
 /// Waits and windows, in ticks (hours in production).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub wait: i64,
     pub wait_h: i64,
@@ -28,8 +30,26 @@ pub struct Settings {
     pub r_ext: i64,
     pub deleg: bool,
 }
+impl Settings {
+    /// The settings in force: a tick is an hour. `tests/rules.rs` holds them to the reference's.
+    pub const HOURS: Settings = Settings {
+        wait: 72,
+        wait_h: 336,
+        final_lead: 72,
+        tw: 24,
+        age_t: 720,
+        hist_t: 720,
+        allow_t: 2160,
+        coer_t: 24,
+        coer_t_max: 48,
+        r_ext: 1,
+        deleg: false,
+    };
+}
+/// A bill stays in its accounts this many ticks after it closes.
+const KEEP_CLOSED: i64 = 30 * 24;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Set(Vec<Id>);
 
 impl Set {
@@ -61,7 +81,7 @@ impl Set {
 }
 
 /// When something happened to each device.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Times(Vec<(Id, i64)>);
 
 impl Times {
@@ -79,7 +99,7 @@ impl Times {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ballot {
     /// The key epoch it was cast under; -1 for a ballot carried from the last stage, -2 for a delta (a standing instruction).
     pub e: i64,
@@ -111,7 +131,7 @@ fn latest<'a>(ballots: impl Iterator<Item = &'a Ballot>) -> Option<&'a Ballot> {
     ballots.reduce(|a, b| if (b.e, b.q) > (a.e, a.q) { b } else { a })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Instruction {
     pub t: i64,
     pub f: Id,
@@ -119,14 +139,14 @@ pub struct Instruction {
     pub coerced: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Queued {
     pub who: Id,
     pub left: i64,
 }
 
 /// The pending recovery; `tier` 0 is none.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pending {
     pub tier: u8,
     pub who: Id,
@@ -142,7 +162,7 @@ pub struct Pending {
 }
 
 /// What a stage came to for this label.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Outcome {
     None,
     /// The stage was flooded beyond its extension: it has no result.
@@ -152,7 +172,7 @@ pub enum Outcome {
     Unresolved(Id),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bill {
     pub id: Id,
     pub start: i64,
@@ -302,7 +322,7 @@ pub struct Clock {
     pub waiting: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     pub vd: Id,
     pub epoch: i64,
@@ -391,6 +411,50 @@ impl Account {
     fn delta(&self) -> Option<Ballot> {
         let (q, x) = self.follows()?;
         Some(Ballot { e: DELTA, q, c: x.f, void: false, late: false, at: x.t, coerced: false, killed: false })
+    }
+
+    // ---- what a proof keeps between stages ----
+
+    /// The account without anything a ballot or an instruction wrote: what the registry itself knows of it. No rule for an account's
+    /// own events reads what goes, so two proofs that count different bills agree on what is left.
+    pub fn forget_ballots(&mut self) {
+        // only the order of a label's ballots within one stage matters, and there are none here
+        self.seq = 0;
+        self.ins = Vec::new();
+        for b in &mut self.bills {
+            b.ballots = Vec::new();
+            b.dts = Vec::new();
+            b.res = Vec::new();
+            b.silent = false;
+            (b.cc, b.cct) = (NONE, -1);
+        }
+    }
+    /// Gives a bill its carried ballot back, as the close that carried it left it.
+    #[must_use]
+    pub fn carry(&mut self, id: Id, ballot: Id, at: i64, now: i64) -> bool {
+        let Some(b) = self.bills.iter_mut().find(|b| b.id == id) else { return false };
+        (b.cc, b.cct) = (ballot, at);
+        // the next stage opened in the tick that closed the last: the ballot is in it already, void if a kill was held for it
+        if b.is_open(now) && b.stage > 1 && !b.waiting {
+            b.ballots.push(Ballot { e: CARRIED, q: 0, c: ballot, void: b.killed, late: false, at, coerced: false, killed: b.killed });
+        }
+        true
+    }
+    /// Every device, session and account the state names. Renaming must keep their order.
+    pub fn each_name(&mut self, f: &mut impl FnMut(&mut Id)) {
+        let Self { vd, pending, acct, close_q, trusted, approved, unbl, rem, kept, hrel, apk, apt, pt, bills, .. } = self;
+        [vd, &mut pending.who, &mut pending.nd, acct, &mut close_q.who, hrel].into_iter().for_each(&mut *f);
+        [trusted, approved, unbl, rem, kept, apk].into_iter().flat_map(|s| s.0.iter_mut()).for_each(&mut *f);
+        [apt, pt].into_iter().flat_map(|t| t.0.iter_mut()).for_each(|x| f(&mut x.0));
+        for b in bills {
+            f(&mut b.qkill.who);
+            b.snap.0.iter_mut().for_each(&mut *f);
+        }
+    }
+    /// Every bill the state names.
+    pub fn each_bill(&mut self, f: &mut impl FnMut(&mut Id)) {
+        self.pending.hb.iter_mut().for_each(&mut *f);
+        self.bills.iter_mut().for_each(|b| f(&mut b.id));
     }
 
     // ---- bills ----
@@ -768,6 +832,12 @@ impl Account {
                 b.hold = false;
             }
         }
+    }
+
+    /// Drops the bills that closed long before the tick at `now`, once it has run; one a pending recovery is held by stays.
+    pub fn drop_closed(&mut self, now: i64) {
+        let held = &self.pending.hb;
+        self.bills.retain(|b| !b.closed(now - KEEP_CLOSED) || held.contains(&b.id));
     }
 
     fn land_close(&mut self, cfg: &Settings, now: i64, env: &Env) {

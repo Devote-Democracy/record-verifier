@@ -72,4 +72,7 @@ export {
   machineList, machineProblem, attestedImage, checkStageMachines, contractLogId, compareContract, publishedMachineList, VOTE_MACHINES, imageHex, MACHINE_ROLE_IDS, MACHINE_SELECTORS,
   type MachineRole, type MachineListing, type ContractComparison, type LogHead, type MachineListConfig, type MachineList,
 } from './machines.ts'
-export { planHash, disclosureHash, resultHash, journalBytes, expectedJournals, type AggregationJournal, type PublishJournal } from './proofs.ts'
+export {
+  planHash, disclosureHash, resultHash, headsHash, journalBytes, expectedJournals, checkSelection,
+  type AggregationJournal, type PublishJournal, type SelectionFacts, type SelectionJournal, type SelectionPoint,
+} from './proofs.ts'

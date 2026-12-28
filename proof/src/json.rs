@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 pub enum Json {
+    Null,
     Str(String),
     Num(u64),
     /// A number as its canonical text, for a value taken from canonical JSON.
@@ -45,6 +46,7 @@ impl Json {
         match self {
             // serde_json escapes strings as ECMAScript's JSON.stringify does, which is what RFC 8785 asks for
             Json::Str(x) => out.push_str(&serde_json::to_string(x).expect("a string always serialises")),
+            Json::Null => out.push_str("null"),
             Json::Num(x) => out.push_str(&x.to_string()),
             Json::Raw(x) => out.push_str(x),
             Json::Arr(xs) => {

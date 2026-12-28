@@ -1,4 +1,4 @@
-//! `count_prover <steps|prove> <aggregation|publish> <input.bin>`, or `count_prover ids`. An input is postcard's bytes of the
+//! `count_prover <steps|prove> <selection|aggregation|publish> <input.bin>`, or `count_prover ids`. An input is postcard's bytes of the
 //! statement's `Input`. It holds one aggregator's shares: prove only where that aggregator's shares may be.
 
 use count_prover::Program;
@@ -9,7 +9,7 @@ fn main() -> Result<(), String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
         ["ids"] => {
-            for name in ["aggregation", "publish"] {
+            for name in ["selection", "aggregation", "publish"] {
                 println!("{name} {}", Program::named(name).expect("a program").image_id());
             }
         }
@@ -28,7 +28,7 @@ fn main() -> Result<(), String> {
             };
             println!("{}", String::from_utf8_lossy(&journal));
         }
-        _ => return Err("steps|prove <aggregation|publish> <input.bin>, or ids".into()),
+        _ => return Err("steps|prove <selection|aggregation|publish> <input.bin>, or ids".into()),
     }
     Ok(())
 }

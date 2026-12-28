@@ -1,6 +1,7 @@
 import { concat, toHex } from './bytes.ts'
 import { canonicalize, utf8 } from './canonical.ts'
 import { sha256 } from './hash.ts'
+import type { ReceivedBody } from './bound.ts'
 import type { DisclosureParams, TablePlan, TallyBody, TallyResult, TallyScheme } from './tally.ts'
 
 /**
@@ -40,7 +41,23 @@ export type PublishJournal = {
   ta: Record<string, string>; tb: Record<string, string>; result: string
 }
 
-export const journalBytes = (j: AggregationJournal | PublishJournal): Uint8Array => utf8(canonicalize(j))
+/** What a `selection` proof leaves the next ones to start from, or `null` at the start: the accounts, the bill's carried ballots, and the last registry head read. */
+export type SelectionPoint = { accounts: string | null; bill: string | null; head: string }
+/** A's selection: which ballots count in one stage, from the registry's log, and the tree over everything received. */
+export type SelectionJournal = {
+  v: 1; statement: 'selection'; manifest: number; bill: string; stage: number
+  /** The stage's opening and closing hours, as whole hours since 1970. */
+  opens: number; closes: number
+  /** Hours the stage stayed open past `closes`, because the registry was down in it. */
+  held: number
+  beacon: string; result: 'counted' | 'none'; csel?: string; count?: number
+  received: { root: string; shardBits: number; leafCount: number }
+  from: SelectionPoint; to: SelectionPoint
+  /** The hash of the list of published registry heads after `from.head`, up to `to.head`. */
+  heads: string
+}
+
+export const journalBytes = (j: SelectionJournal | AggregationJournal | PublishJournal): Uint8Array => utf8(canonicalize(j))
 
 /**
  * The journals a counted stage's receipts must have. `stages` gives the beacon and tally scheme of the stage and of each earlier
@@ -60,4 +77,65 @@ export async function expectedJournals(plan: TablePlan, disclosure: DisclosurePa
     v: 1, statement: 'publish', manifest: body.manifest, plan: planH, disclosure: await disclosureHash(disclosure), valid, invalid, ta: c.ta, tb: c.tb, result: await resultHash(body),
   }
   return { a: aggregation('a'), b: aggregation('b'), publish }
+}
+
+const HOUR = 3_600_000
+export const GENESIS_HEAD = '0'.repeat(64)
+export const headsHash = (heads: string[]) => hashOf('proof-heads', heads)
+
+/** What the record says of a stage whose `selection` receipt is being read. `stage` is its place among its bill's manifests. */
+export type SelectionFacts = {
+  manifest: number; bill: string; stage: number; opensAt: string; closesAt: string
+  received: Pick<ReceivedBody, 'root' | 'shardBits' | 'leafCount'>; tally: Pick<TallyBody, 'result' | 'reason' | 'valid' | 'invalid' | 'beacon' | 'commitments'>
+}
+
+/**
+ * Reads a `selection` receipt's journal against the record: the stage, its beacon, its `received` root, what was counted, and that
+ * the registry's log it read is the one the record's `registry` entries fix. `heads` are those entries' heads, in the record's order. `earlier` are the
+ * journals of stages already checked: a proof that doesn't start at the log's start must go on from one of them, and a
+ * bill's later stage from the proof of the stage before it. `held` isn't in the record: show it if it isn't 0.
+ */
+export async function checkSelection(journal: Uint8Array, facts: SelectionFacts, heads: string[], earlier: SelectionJournal[]): Promise<{ journal: SelectionJournal | null; problems: string[] }> {
+  let j: SelectionJournal
+  try { j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(journal)) as SelectionJournal } catch { return { journal: null, problems: ['the journal is not JSON'] } }
+  const point = (p: unknown): p is SelectionPoint => {
+    const x = p as SelectionPoint
+    const hash = (h: unknown) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)
+    return typeof p === 'object' && p !== null && hash(x.head) && (x.accounts === null ? x.bill === null : hash(x.accounts) && (x.bill === null || hash(x.bill)))
+  }
+  if (typeof j !== 'object' || j === null || !point(j.from) || !point(j.to) || j.to.accounts === null || j.to.bill === null || !Number.isSafeInteger(j.held) || j.held < 0) {
+    return { journal: null, problems: ['the journal is not a selection\'s'] }
+  }
+  const { result, reason, valid, invalid, beacon, commitments } = facts.tally
+  const flood = result === 'none' && reason === 'flood'
+  const hour = (t: string) => Date.parse(t) / HOUR
+  const problems: string[] = []
+
+  // the heads it read are the record's, one after the other
+  const first = j.from.head === GENESIS_HEAD ? 0 : heads.indexOf(j.from.head) + 1
+  const last = heads.indexOf(j.to.head)
+  if ((first === 0 && j.from.head !== GENESIS_HEAD) || last < first) problems.push('it read a registry log whose heads are not the record\'s')
+  // where it starts
+  if (j.from.accounts === null) {
+    if (j.from.head !== GENESIS_HEAD) problems.push('it starts from nothing in the middle of the registry\'s log')
+    if (facts.stage !== 1) problems.push('a bill\'s later stage must go on from the stage before it')
+  } else {
+    const before = earlier.filter((e) => e.to.accounts === j.from.accounts)
+    if (!before.length) problems.push('it goes on from a state no earlier receipt left')
+    else if (facts.stage === 1 ? j.from.bill !== null : !before.some((e) => e.bill === facts.bill && e.stage === facts.stage - 1 && e.to.bill === j.from.bill)) {
+      problems.push('it does not go on from the bill\'s stage before it')
+    }
+  }
+  const { root, shardBits, leafCount } = facts.received
+  const expected: SelectionJournal = {
+    v: 1, statement: 'selection', manifest: facts.manifest, bill: facts.bill, stage: facts.stage, opens: hour(facts.opensAt), closes: hour(facts.closesAt), held: j.held,
+    beacon, result: flood ? 'none' : 'counted', ...(flood ? {} : { csel: commitments?.csel ?? '', count: (valid ?? NaN) + (invalid ?? NaN) }),
+    received: { root, shardBits, leafCount }, from: j.from, to: j.to, heads: await headsHash(heads.slice(first, last + 1)),
+  }
+  for (const k of new Set([...Object.keys(expected), ...Object.keys(j)]) as Set<keyof SelectionJournal>) {
+    const [a, b] = [expected[k], j[k]]
+    if (a === undefined || b === undefined || Number.isNaN(a) || canonicalize(a) !== canonicalize(b)) problems.push(`its ${k} is not the record's`)
+  }
+  if (!problems.length && toHex(journal) !== toHex(journalBytes(expected))) problems.push('the journal is not canonical')
+  return { journal: problems.length ? null : j, problems }
 }

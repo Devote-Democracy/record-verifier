@@ -1,6 +1,6 @@
 //! The count's proof programs (SPEC.md 15.12), and running them: to count their steps, or for a receipt.
 
-pub use count_methods::{AGGREGATION_ELF, AGGREGATION_ID, PUBLISH_ELF, PUBLISH_ID};
+pub use count_methods::{AGGREGATION_ELF, AGGREGATION_ID, PUBLISH_ELF, PUBLISH_ID, SELECTION_ELF, SELECTION_ID};
 use risc0_zkvm::{default_executor, default_prover, sha::Digest, ExecutorEnv, ProverOpts, Receipt};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -13,6 +13,7 @@ impl Program {
     pub fn named(name: &str) -> Option<Program> {
         match name {
             "aggregation" => Some(Program { elf: AGGREGATION_ELF, id: AGGREGATION_ID }),
+            "selection" => Some(Program { elf: SELECTION_ELF, id: SELECTION_ID }),
             "publish" => Some(Program { elf: PUBLISH_ELF, id: PUBLISH_ID }),
             _ => None,
         }

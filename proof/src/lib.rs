@@ -11,6 +11,7 @@ pub mod prio3;
 pub mod publish;
 pub mod rlog;
 pub mod rules;
+pub mod selection;
 pub mod xof;
 
 use sha2::{Digest, Sha256};
@@ -44,6 +45,17 @@ pub(crate) fn hash(name: &str, parts: &[&[u8]]) -> [u8; 32] {
 pub(crate) fn hex(b: &[u8]) -> String {
     const D: &[u8; 16] = b"0123456789abcdef";
     b.iter().flat_map(|x| [D[(x >> 4) as usize] as char, D[(x & 15) as usize] as char]).collect()
+}
+
+/// Base64url without padding.
+pub(crate) fn b64u(b: &[u8]) -> String {
+    const D: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = c.iter().fold(0u32, |n, x| n << 8 | u32::from(*x)) << (8 * (3 - c.len()));
+        (0..=c.len()).for_each(|i| out.push(D[(n >> (18 - 6 * i) & 63) as usize] as char));
+    }
+    out
 }
 
 pub(crate) fn unhex(s: &str) -> Option<Vec<u8>> {
