@@ -34,3 +34,10 @@ fn what_a_statement_refuses_has_no_run_to_prove() {
     i.valid += 1;
     assert!(run("publish", &i).unwrap_err().contains("doesn't sum"));
 }
+
+#[test]
+#[cfg(not(feature = "local"))]
+fn the_ids_are_the_published_ones() {
+    let ids = ["selection", "aggregation", "publish"].map(|n| format!("{n} {}\n", Program::named(n).unwrap().image_id())).concat();
+    assert_eq!(ids, include_str!("../../programs/IMAGE_IDS"));
+}

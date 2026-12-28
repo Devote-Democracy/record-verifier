@@ -9,10 +9,18 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 
+[features]
+# Programs built here from the source as it is now, in place of ../programs: to try a change to a statement. Needs RISC Zero's compiler.
+local = ["dep:count_methods"]
+# Proves on an NVIDIA card. Needs its CUDA toolkit to build.
+cuda = ["risc0-zkvm/cuda"]
+
 [dependencies]
 borsh = "1"
-count_methods = { path = "methods" }
+count_methods = { path = "methods", optional = true }
 count_proof = { path = ".." }
+risc0-binfmt = "=3.0.6"
+risc0-zkos-v1compat = "=2.2.3"
 risc0-zkvm = { version = "=3.2.0" }
 
 [dev-dependencies]

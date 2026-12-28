@@ -17,11 +17,16 @@ What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover 
   `tests/inputs.rs` holds the inputs' format to ones an aggregator's own code wrote.
 - `zkvm/`: the RISC Zero programs around those statements, and `count_prover`, which proves them. **`count_prover check <statement>
   <receipt file>`** checks a published receipt and prints its journal.
-- **Not here yet:** a build of `zkvm/` that gives everyone the same image ids.
+- `programs/`: those programs as the record uses them, and `IMAGE_IDS`, their ids. They are built in a container pinned by its digest, so
+  **`./programs.sh check` gives anyone the same bytes from this source** (needs Docker). `count_prover` uses these, so checking a receipt needs
+  no RISC Zero tools: `cargo run --release -- check <statement> <file>` in `zkvm/`.
 
 `cargo test` holds every statement to the reference in `../src` through `../tests/vectors/proofs-v1.json`, and tries the ways a
-prover could cheat. `cargo test --release` in `zkvm/` does the same inside the prover's machine; it needs RISC Zero's tools
-(`rzup install`, 3.2.0).
+prover could cheat. `cargo test --release` in `zkvm/` does the same inside the prover's machine, on `programs/`.
+
+**After changing a statement,** try it with `--features local` in `zkvm/` (this needs RISC Zero's compiler: `rzup install`), then run
+`./programs.sh build`, and write the new ids to `IMAGE_IDS`. New ids are new programs: proofs under the old ones stay checkable only with the
+old source.
 
 ## What a proof costs
 

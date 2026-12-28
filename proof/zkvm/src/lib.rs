@@ -1,6 +1,5 @@
 //! The count's proof programs (SPEC.md 15.12), and running them: to count their steps, or for a receipt.
 
-pub use count_methods::{AGGREGATION_ELF, AGGREGATION_ID, PUBLISH_ELF, PUBLISH_ID, SELECTION_ELF, SELECTION_ID};
 use count_proof::answer::{framed, run as statement};
 use risc0_zkvm::{default_executor, default_prover, sha::Digest, ExecutorEnv, ProverOpts, Receipt};
 
@@ -39,32 +38,51 @@ pub fn check(name: &str, file: &[u8]) -> Result<Vec<u8>> {
 }
 
 pub struct Program {
-    pub elf: &'static [u8],
-    pub id: [u32; 8],
+    elf: Vec<u8>,
+    id: Digest,
 }
 impl Program {
     pub fn named(name: &str) -> Option<Program> {
-        match name {
-            "aggregation" => Some(Program { elf: AGGREGATION_ELF, id: AGGREGATION_ID }),
-            "selection" => Some(Program { elf: SELECTION_ELF, id: SELECTION_ID }),
-            "publish" => Some(Program { elf: PUBLISH_ELF, id: PUBLISH_ID }),
-            _ => None,
-        }
+        let elf = built(name)?;
+        let id = risc0_binfmt::compute_image_id(&elf).expect("a built program");
+        Some(Program { elf, id })
     }
     /// The image id a `tally` entry's receipt names.
     pub fn image_id(&self) -> String {
-        Digest::from(self.id).to_string()
+        self.id.to_string()
     }
     /// Runs the program without proving it: its journal, and the steps a proof of it would cover.
     pub fn run(&self, input: &[u8]) -> Result<(Vec<u8>, u64)> {
-        let session = default_executor().execute(env(input)?, self.elf).map_err(|e| format!("{e:#}"))?;
+        let session = default_executor().execute(env(input)?, &self.elf).map_err(|e| format!("{e:#}"))?;
         Ok((session.journal.bytes.clone(), session.cycles()))
     }
     /// A receipt, already checked.
     pub fn prove(&self, input: &[u8]) -> Result<Receipt> {
-        let info = default_prover().prove_with_opts(env(input)?, self.elf, &ProverOpts::succinct()).map_err(|e| format!("{e:#}"))?;
+        let info = default_prover().prove_with_opts(env(input)?, &self.elf, &ProverOpts::succinct()).map_err(|e| format!("{e:#}"))?;
         info.receipt.verify(self.id).map_err(|e| e.to_string())?;
         Ok(info.receipt)
+    }
+}
+
+/// The programs the record names (`../programs`, whose build anyone can repeat with `../programs.sh check`).
+#[cfg(not(feature = "local"))]
+fn built(name: &str) -> Option<Vec<u8>> {
+    let program: &[u8] = match name {
+        "aggregation" => include_bytes!("../../programs/aggregation"),
+        "selection" => include_bytes!("../../programs/selection"),
+        "publish" => include_bytes!("../../programs/publish"),
+        _ => return None,
+    };
+    Some(risc0_binfmt::ProgramBinary::new(program, risc0_zkos_v1compat::V1COMPAT_ELF).encode())
+}
+
+#[cfg(feature = "local")]
+fn built(name: &str) -> Option<Vec<u8>> {
+    match name {
+        "aggregation" => Some(count_methods::AGGREGATION_ELF.to_vec()),
+        "selection" => Some(count_methods::SELECTION_ELF.to_vec()),
+        "publish" => Some(count_methods::PUBLISH_ELF.to_vec()),
+        _ => None,
     }
 }
 
