@@ -21,7 +21,9 @@ count_methods = { path = "methods", optional = true }
 count_proof = { path = ".." }
 risc0-binfmt = "=3.0.6"
 risc0-zkos-v1compat = "=2.2.3"
-risc0-zkvm = { version = "=3.2.0" }
+# Without the default features: they include a client for a hosted prover, which the environment could switch on, and an input holds shares.
+# disable-dev-mode: with it, the environment can't make a fake receipt pass.
+risc0-zkvm = { version = "=3.2.0", default-features = false, features = ["client", "std", "disable-dev-mode"] }
 
 [dev-dependencies]
 base64 = "0.22"
