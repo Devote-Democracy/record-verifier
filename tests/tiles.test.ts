@@ -5,7 +5,7 @@ import { canonicalBytes, utf8 } from '../src/canonical.ts'
 import { leafHash } from '../src/hash.ts'
 import { rootHash } from '../src/merkle.ts'
 import { noteKeyId, parseVerifierKey, verifierKeyString } from '../src/note.ts'
-import { buildEntryBundle, entryBundlePath, LogRewritten, readLog, tileIndexPath, TILE_WIDTH } from '../src/tiles.ts'
+import { buildEntryBundle, compareCopy, entryBundlePath, httpFetcher, LogRewritten, readLog, readLogFrom, tileIndexPath, TILE_WIDTH, type Fetcher } from '../src/tiles.ts'
 
 test('tile index paths follow tlog-tiles', () => {
   assert.equal(tileIndexPath(0), '000')
@@ -71,7 +71,9 @@ async function growingLog() {
   }
   const key = await parseVerifierKey(await verifierKeyString(origin, pub))
   const read = async (previous?: Awaited<ReturnType<typeof readLog>>) => { fetched.length = 0; const log = await readLog(fetcher, key, origin, previous); return { log, fetched: [...fetched] } }
-  return { entry, publish, read, files, w }
+  /** What the log serves now, kept as it is. */
+  const copy = (): Fetcher => { const kept = new Map(files); return async (path) => { const f = kept.get(path); if (!f) throw new Error(`404 ${path}`); return f } }
+  return { entry, publish, read, files, w, key, origin, copy }
 }
 
 test('a reader that keeps its last snapshot fetches only the tiles that changed, and gets the same log', async () => {
@@ -116,4 +118,55 @@ test('with an earlier snapshot: an older checkpoint is read on its own, and entr
   await g.publish(all)
   g.files.set(entryBundlePath(1, 8), buildEntryBundle([...all.slice(TILE_WIDTH, -1), g.entry(9, 'c')]))
   await assert.rejects(g.read(log), (e: Error) => !(e instanceof LogRewritten) && /signed root/.test(e.message))
+})
+
+test('the log is read whole from the first source that serves a valid one, and the ones that failed are named', async () => {
+  const g = await growingLog()
+  const all = Array.from({ length: TILE_WIDTH + 9 }, (_, i) => g.entry(i))
+  await g.publish(all.slice(0, TILE_WIDTH + 4))
+  const behind = g.copy()
+  await g.publish(all)
+  const own = g.copy()
+  const down: Fetcher = async () => { throw new Error('503') }
+  const lost: Fetcher = async (p) => { if (p === entryBundlePath(1, 9)) throw new Error('404'); return own(p) }
+  const forged: Fetcher = async (p) => (p === entryBundlePath(0, TILE_WIDTH) ? buildEntryBundle([g.entry(0, 'b'), ...all.slice(1, TILE_WIDTH)]) : own(p))
+  const from = (...f: Fetcher[]) => readLogFrom(f.map((fetcher, i) => ({ name: `s${i}`, fetcher })), g.key, g.origin)
+
+  const both = await from(own, behind)
+  assert.deepEqual([both.source, both.log.entries.length, both.failed], ['s0', TILE_WIDTH + 9, []])
+  for (const [bad, why] of [[down, /503/], [lost, /404/], [forged, /signed root/]] as const) {
+    const r = await from(bad, behind)
+    assert.deepEqual([r.source, r.log.entries.length, r.failed.length], ['s1', TILE_WIDTH + 4, 1], 'whole from the copy, never mixed')
+    assert.match(r.failed[0]!.error.message, why)
+  }
+  await assert.rejects(from(down, forged), /s0: 503; s1: .*signed root/)
+  await assert.rejects(from(), /no source/)
+})
+
+test('a copy is the same record, ahead of this one, or proof that two were signed', async () => {
+  const g = await growingLog()
+  const all = Array.from({ length: TILE_WIDTH + 9 }, (_, i) => g.entry(i))
+  await g.publish(all.slice(0, 7)); const early = g.copy()
+  await g.publish(all.slice(0, TILE_WIDTH + 4)); const behind = g.copy()
+  await g.publish(all.map((e, i) => (i === 5 ? g.entry(i, 'b') : e)).slice(0, TILE_WIDTH + 4)); const other = g.copy()
+  await g.publish(all)
+  const { log } = await g.read()
+  const compare = (c: Fetcher, l = log) => compareCopy(c, g.key, g.origin, l)
+  assert.deepEqual(await compare(g.copy()), { state: 'same', size: TILE_WIDTH + 9 })
+  assert.deepEqual(await compare(behind), { state: 'same', size: TILE_WIDTH + 4 })
+  assert.deepEqual(await compare(early), { state: 'same', size: 7 })
+  assert.deepEqual(await compare(other), { state: 'differs', size: TILE_WIDTH + 4 })
+  assert.deepEqual(await compare(g.copy(), await readLog(behind, g.key, g.origin)), { state: 'ahead', size: TILE_WIDTH + 9 })
+  // same length, another history
+  assert.equal((await compare(other, await readLog(behind, g.key, g.origin))).state, 'differs')
+  const unsigned: Fetcher = async () => utf8(`${g.origin}\n1\n${toBase64(new Uint8Array(32))}\n\n— x y\n`)
+  await assert.rejects(compare(unsigned))
+})
+
+test('a file that takes too long fails, so another source can be tried', async () => {
+  const real = globalThis.fetch
+  globalThis.fetch = ((_: string, init: RequestInit) => new Promise((_ok, no) => init.signal!.addEventListener('abort', () => no(init.signal!.reason)))) as typeof fetch
+  // Node doesn't stay up for an abort timer alone
+  const up = setInterval(() => {}, 1000)
+  try { await assert.rejects(httpFetcher('https://log.example', 20)('checkpoint'), { name: 'TimeoutError' }) } finally { globalThis.fetch = real; clearInterval(up) }
 })

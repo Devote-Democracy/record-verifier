@@ -28,7 +28,7 @@ export {
 } from './deleg.ts'
 export { BALLOT_CHAIN, DELEG_CHAIN, type ChainNames } from './bound.ts'
 
-export { readLog, LogRewritten, httpFetcher, parseEntryBundle, buildEntryBundle, entryBundlePath, tileIndexPath, TILE_WIDTH, type Fetcher, type LogSnapshot } from './tiles.ts'
+export { readLog, readLogFrom, compareCopy, LogRewritten, httpFetcher, parseEntryBundle, buildEntryBundle, entryBundlePath, tileIndexPath, TILE_WIDTH, type Fetcher, type LogSnapshot, type LogSource, type SourcedLog, type CopyComparison } from './tiles.ts'
 
 export const LOG_ORIGIN = 'record.devotedemocracy.com/log/v1'
 

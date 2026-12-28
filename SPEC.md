@@ -46,6 +46,9 @@ stage's tally scheme, and each voter checks their own ballot against one publish
 - Verifiers MUST check:
   - inclusion proofs for entries they rely on;
   - consistency proofs between every pair of checkpoints they have seen.
+- **Copies** of the log MAY be served elsewhere, with the same file names. A reader takes the whole log from one place: a copy
+  may be some entries behind, so files of two places are never mixed. A checkpoint from any place, signed by the log key,
+  whose root isn't that of the same number of entries read elsewhere proves the log signed two records.
 
 ## 3. Canonical JSON
 
@@ -1370,6 +1373,8 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **2026-12-28:** copies of the log (section 2): `readLogFrom`, `compareCopy`. No format changes.
 
 - **Draft 17 (2026-12-28):** the machine list on Ethereum (section 21), not deployed yet: `machineList`, `machineProblem`,
   `checkStageMachines`. No format changes.

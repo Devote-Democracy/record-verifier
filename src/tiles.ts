@@ -45,11 +45,11 @@ export function parseEntryBundle(bytes: Uint8Array): Uint8Array[] {
 
 export type Fetcher = (path: string) => Promise<Uint8Array>
 
-/** A fetcher for a base URL (for example the public bucket or an Arweave gateway mirror). */
-export function httpFetcher(baseUrl: string): Fetcher {
+/** A fetcher for a base URL (for example the log's own files, or a copy of them). A file that takes longer than `timeoutMs` fails. */
+export function httpFetcher(baseUrl: string, timeoutMs = 30_000): Fetcher {
   const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
   return async (path) => {
-    const res = await fetch(base + path)
+    const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) })
     if (!res.ok) throw new Error(`GET ${path}: ${res.status}`)
     return new Uint8Array(await res.arrayBuffer())
   }
@@ -93,6 +93,43 @@ export async function readLog(fetcher: Fetcher, logKey: Verifier, origin: string
     await readFrom(fetcher, checkpoint, noteText)
     throw new LogRewritten(`the log of ${checkpoint.size} entries doesn't hold the ${before.checkpoint.size} read before`)
   }
+}
+
+/** A place that serves the log: its own files, or a copy of them. */
+export type LogSource = { name: string; fetcher: Fetcher }
+export type SourcedLog = { log: LogSnapshot; source: string; failed: { source: string; error: Error }[] }
+
+/**
+ * Reads the log from the first source that serves a valid one, whole: files of two sources are never mixed, since one may be
+ * a few entries behind. The sources that failed are named, with why, and MUST be shown to whoever relies on the result: one
+ * that serves a record its signature doesn't cover is not merely down.
+ */
+export async function readLogFrom(sources: LogSource[], logKey: Verifier, origin: string, previous?: LogSnapshot): Promise<SourcedLog> {
+  const failed: SourcedLog['failed'] = []
+  for (const { name, fetcher } of sources) {
+    try {
+      return { log: await readLog(fetcher, logKey, origin, previous), source: name, failed }
+    } catch (e) {
+      failed.push({ source: name, error: e instanceof Error ? e : new Error(String(e)) })
+    }
+  }
+  throw new Error(failed.length ? failed.map((f) => `${f.source}: ${f.error.message}`).join('; ') : 'no source to read the log from', { cause: failed[0]?.error })
+}
+
+/**
+ * How a copy of the log compares with a log read whole.
+ * - `same`: its signed checkpoint covers the first `size` entries of `log`. Fewer than all is a copy a little behind.
+ * - `ahead`: it is signed for more entries than `log` has. Normal for moments, since a checkpoint may be cached on the way;
+ *   if it lasts, `log` came from somewhere that holds entries back.
+ * - `differs`: the log's key signed two different records. Proof of a rewrite, never a delay.
+ * Throws if the copy can't be read or its checkpoint isn't signed by the log. Only the checkpoint is fetched.
+ */
+export type CopyComparison = { state: 'same' | 'ahead' | 'differs'; size: number }
+export async function compareCopy(copy: Fetcher, logKey: Verifier, origin: string, log: Pick<LogSnapshot, 'checkpoint' | 'leafHashes'>): Promise<CopyComparison> {
+  const cp = await verifyCheckpoint(new TextDecoder().decode(await copy('checkpoint')), logKey, origin)
+  if (cp.size > log.checkpoint.size) return { state: 'ahead', size: cp.size }
+  const root = cp.size === log.checkpoint.size ? log.checkpoint.rootHash : await rootHash(log.leafHashes.slice(0, cp.size))
+  return { state: equalBytes(root, cp.rootHash) ? 'same' : 'differs', size: cp.size }
 }
 
 class RootMismatch extends Error {}
