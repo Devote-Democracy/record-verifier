@@ -440,6 +440,22 @@ impl Account {
         }
         true
     }
+    /// A bill's current instruction, if it holds one.
+    pub fn instructed(&self, id: Id) -> Option<Ballot> {
+        latest(self.bill(id)?.ballots.iter().filter(|b| b.delta())).cloned()
+    }
+    /// Puts back what `instructed` gave.
+    #[must_use]
+    pub fn place(&mut self, id: Id, ballot: Ballot) -> bool {
+        self.bills.iter_mut().find(|b| b.id == id).is_some_and(|b| {
+            b.ballots.push(ballot);
+            true
+        })
+    }
+    /// Takes the instructions out of a bill whose stage doesn't take them.
+    pub fn drop_instructed(&mut self, id: Id) {
+        self.bills.iter_mut().filter(|b| b.id == id).for_each(|b| b.ballots.retain(|x| !x.delta()));
+    }
     /// Every device, session and account the state names. Renaming must keep their order.
     pub fn each_name(&mut self, f: &mut impl FnMut(&mut Id)) {
         let Self { vd, pending, acct, close_q, trusted, approved, unbl, rem, kept, hrel, apk, apt, pt, bills, .. } = self;

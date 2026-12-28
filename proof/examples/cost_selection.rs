@@ -56,6 +56,8 @@ fn main() {
         leaves: cast.iter().map(|x| Leaf { label: x.label.clone(), chain_key: Sha256::digest(&x.label).into(), sealed: vec![0; 80] }).collect(),
         ballots: cast,
         padding: (ballots..labels).map(|i| Sha256::digest(i.to_le_bytes()).into()).collect(),
+        lanes: vec![],
+        delegation: None,
     };
     println!("{}", String::from_utf8(selection(&input).unwrap().journal).unwrap());
     std::fs::write(&args[3], postcard::to_stdvec(&input).unwrap()).unwrap();

@@ -943,7 +943,9 @@ it has.
 { "v": 1, "statement": "selection", "manifest": <leaf index>, "bill": <billKey>, "stage": <n>, "opens": <hour>, "closes": <hour>, "held": <hours>,
   "beacon": <hex>, "result": "counted" | "none", "csel"?: <hex>, "count"?: <n>,
   "received": { "root": <hex>, "shardBits": <n>, "leafCount": <n> },
-  "from": { "accounts": <hex> | null, "bill": <hex> | null, "head": <hex> }, "to": { "accounts": <hex>, "bill": <hex>, "head": <hex> },
+  "delegations"?: { "root": <hex>, "shardBits": <n>, "leafCount": <n> }, "delegation"?: <H("proof-delegation", ...)>,
+  "from": { "accounts": <hex> | null, "bill": <hex> | null, "lanes": <hex> | null, "head": <hex> },
+  "to": { "accounts": <hex>, "bill": <hex>, "lanes": <hex> | null, "head": <hex> },
   "heads": <H("proof-heads", [<hex>, ...])> }
 ```
 The program replays the registry's log (15.14) from a starting state to the tick that closes the stage, by the account rules, with the stage's
@@ -953,6 +955,9 @@ ballots at the places their arrival times give them. It proves that, given that 
 - Every ballot was signed (15.9) by a device that is or was its label's voting device, as the log says.
 - `received` is the tree (14.4) over every label's chain of these ballots, with the late and coercion marks the rules give, and padding made from
   seeds (14.3). So a ballot A knew of can't be left out of the count and hidden in the tree as padding.
+- **For a `standing-v1` stage,** where a label has no live ballot of its own, the part counted is the one 17.4 picks from the instructions that
+  had arrived by the closing tick. Every set of parts was signed (17.3) by a device that is or was its label's voting device, and
+  `delegations` is the tree (17.6) over the parts the stage carried.
 
 Its members:
 - `stage` is the stage's number in its bill, as the log counts it, and a checker compares it with the manifest's place among the bill's manifests.
@@ -966,8 +971,18 @@ Its members:
   `to.accounts` of another stage's receipt that checks. For a bill's first stage `from.bill` is `null`. For any later stage `from` MUST be the state that the receipt of
   the bill's stage before it left, `bill` included. So a stage's receipt is only as good as the ones it goes on from, and a checker reads those too.
 - `accounts` is the hash of every account as the closing tick leaves it, without anything a ballot wrote, and of the place in the log; `bill` is the hash of the bill's carried
-  ballots, bound to `accounts`. Both are salted, so neither confirms a guess. What the bytes under them are is the program's own business: a checker
+  ballots, bound to `accounts`. All are salted, so none confirms a guess. What the bytes under them are is the program's own business: a checker
   only compares hashes.
+- `lanes` is the hash of every label's instructions, bound to `accounts` too. Instructions apply until they are replaced, to stages of any bill, so a proof reads
+  every one that came between its two states, whichever stage carried it, and whether or not its own stage takes them. `to.lanes` is `null` only
+  if no `standing-v1` stage on the record opened at or before the hour the stage closed (`closes + held`); a checker MUST refuse it otherwise. `from.lanes` MUST be the
+  `to.lanes` of the same receipt as `from.accounts`.
+- `delegations` and `delegation` are there for a `standing-v1` stage, and only for one. `delegations` is the `received` entry's. `delegation` is over what the record says decides:
+  ```
+  { "carriers": [<leaf index>, ...], "choices", "planKey", "stanceLockAt", "stances": { <collective>: <choice> }, "topics" }
+  ```
+  the manifest's own members, the stance in force (17.2) of every collective that has one on the stage, and in order every `standing-v1` stage whose `closesAt` is at
+  or before this one's (17.4: the carriers whose parts can count here). The checker builds it from the record (`delegationFacts`).
 
 `checkSelection` does all of this from the journal and the record.
 
@@ -980,7 +995,9 @@ never applied.
 - That a ballot A was sent is there at all, or that `at` is when it arrived. Both are the word of A's and Intake's attested code. A voter's own check shows a ballot missing (14.7), and its late
   mark.
 - That a leaf's `sealed` view and chain key are right: only the voter can tell, and its check fails if they aren't.
-- Standing delegation. The program reads no instructions yet, so its part of the statement (17.8) is still to come and a `standing-v1` stage has no `selection` receipt.
+- That a part another stage carried is there. The delegation tree of the stage that carried it shows it, and that stage's receipt is over that tree, but nothing compares
+  the two proofs' instructions. Leaving one out rests on A's attested code.
+- The vote-follower counts (17.5), which are A's word.
 
 ### 15.13 The tally with SHA-256 (`prio3-bound-sha256-v1`)
 
@@ -1253,7 +1270,9 @@ is the lowest-ranked ballot of the label in `s`, timed at its arrival. In partic
 - an instruction sent while coercion mode is on or ending never becomes current, and the previous one keeps applying;
 - a recovery that voids the old key's ballots from some time on voids its instructions from that time on too, and the label
   falls back to its latest earlier instruction;
-- the delegation never carries: each stage applies it afresh, against the stance in force there.
+- the delegation never carries: each stage applies it afresh, against the stance in force there;
+- what decides a stage is what had arrived by the tick that closes it: a part that comes later completes nothing for it;
+- a stage under another scheme than `standing-v1` has no delegation at all: no instruction counts in it, nor changes which of its ballots stand.
 
 A part counts with the shares it was cast with, verified with its carrier stage's `ctx_t` and verify key (15.5), exactly
 as a carry is. The `C_sel` entry of a selected part is `{ "stage": <carrier leaf index>, "ballot": <part digest> }`.
@@ -1337,9 +1356,8 @@ shield, an instruction sent while the shield runs is covered, as a ballot is.
 
 `prio3-bound-v1` (section 15) with these changes:
 - `C_sel` may hold parts, each verified with its carrier stage's context and verify key (17.4).
-- The selection receipt also proves step 3 of 17.4: from the stance entries a checkpoint at or before `L` includes, the
-  `collective` entries before them, the stage's `topics`, `choices` and `planKey`, and the sealed rule of each delegating
-  label, that each selected part is the one 17.4 picks.
+- The selection receipt also proves step 3 of 17.4 (15.12): that each selected part is the one 17.4 picks, from the sealed rule of each delegating label and
+  what the record says of the stage. Which stances are in force is public, so the checker works it out and the receipt names what it took.
 - B keeps a part's half for as long as any stage could still select it.
 
 ### 17.9 What this scheme doesn't hide
@@ -1534,7 +1552,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 ## Changelog
 
 - **Draft 22 (2026-12-28):** the `selection` receipt (15.12): what it states, where it starts, and when a ballot is applied, including one that arrives before the
-  registry's log has opened its stage. Padding leaves come from secret seeds (14.3). No entry on the record changes, and no stage has published a receipt.
+  registry's log has opened its stage. Its part for standing delegation, and what decides a stage with some stages of a bill under `standing-v1` and
+  some not (17.4, 17.8). Padding leaves come from secret seeds (14.3). No entry on the record changes, and no stage has published a receipt.
 - **Draft 21 (2026-12-28):** hostile halves. `epoch`, `seq` and `dseq` fit 32 bits, text is Unicode text, base64url decodes, and an aggregator drops
   a malformed half without stopping (15.9, 17.3). Two labels with one chain key: the first to arrive has the leaf (14.3). `C_sel` is in order of ballot
   digest, then stage, so a copy of another stage's ballot can't stop a count (15.5, 15.12). No entry on the record changes.

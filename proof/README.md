@@ -5,6 +5,7 @@ What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover 
 - `src/aggregation.rs`: one aggregator's half: it checked every selected ballot, and summed exactly the valid ones.
 - `src/selection.rs`: which ballots count, from the registry's log. `tests/selection.rs` holds it to made-up registries that the selection service's own code
   replayed (`../tests/vectors/selection-v1.json.gz`; set `SELECTION_VECTORS` to try others).
+- `src/standing.rs`: standing instructions, as `selection` reads them (SPEC.md section 17).
 - `src/publish.rs`: the published totals and tables are the disclosure rules applied to the two halves.
 - `src/prio3.rs`, `field.rs`, `xof.rs`: the ballot check, written for a prover, where every step costs. The tests hold it to the
   general library (`prio`) under both hashes (SPEC.md 15.13), and to the draft's own vectors.
@@ -13,7 +14,7 @@ What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover 
 - `src/rlog.rs`: the registry's log as `selection` reads it (SPEC.md 15.14), opened by its commitments, with no decryption.
   `tests/rlog.rs` holds it to a log the registry's own code wrote.
 - `zkvm/`: the RISC Zero programs around those statements, and `count_prover`, which runs or proves them.
-- **Not here yet:** standing delegation in `selection` (SPEC.md 17.8), and a build of `zkvm/` that gives everyone the same image ids.
+- **Not here yet:** a build of `zkvm/` that gives everyone the same image ids.
 
 `cargo test` holds every statement to the reference in `../src` through `../tests/vectors/proofs-v1.json`, and tries the ways a
 prover could cheat. `cargo test --release` in `zkvm/` does the same inside the prover's machine; it needs RISC Zero's tools
@@ -35,7 +36,7 @@ TurboSHAKE128 has no circuit in the prover and SHA-256 has. What is left is almo
 RISC Zero 3.2.0 proves on NVIDIA cards or on the processor, not on Apple's graphics chips. An Apple M3 Max, on 6 of its cores, took 28
 seconds for 262,144 steps. **An `aggregation` input holds one aggregator's shares**, so it is proved only where those shares may be.
 
-**`selection`**, measured 2026-12-28: about 210,000 steps for a ballot, nearly all of it the signature; 50,000 for a label; 470 for a label in an hour the stage
+**`selection`**, measured 2026-12-28: about 210,000 steps for a ballot or an instruction, nearly all of it the signature; 50,000 for a label; 470 for a label in an hour the stage
 or the log runs; 16,000 for an hour. So 1,000 labels over two weeks with 500 ballots is about 310 million, a quarter of what `aggregation` takes for the same ballots.
 `cargo run --release --example cost_selection <labels> <hours> <ballots> <file>` writes an input to measure. **A `selection` input ties ballots to labels and devices**,
 so it is proved only where A may run.

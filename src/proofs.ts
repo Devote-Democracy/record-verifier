@@ -2,6 +2,7 @@ import { concat, toHex } from './bytes.ts'
 import { canonicalize, utf8 } from './canonical.ts'
 import { sha256 } from './hash.ts'
 import type { ReceivedBody } from './bound.ts'
+import { stanceInForce, type DelegStage } from './deleg.ts'
 import type { DisclosureParams, TablePlan, TallyBody, TallyResult, TallyScheme } from './tally.ts'
 
 /**
@@ -41,8 +42,8 @@ export type PublishJournal = {
   ta: Record<string, string>; tb: Record<string, string>; result: string
 }
 
-/** What a `selection` proof leaves the next ones to start from, or `null` at the start: the accounts, the bill's carried ballots, and the last registry head read. */
-export type SelectionPoint = { accounts: string | null; bill: string | null; head: string }
+/** What a `selection` proof leaves the next ones to start from, or `null` at the start: the accounts, the bill's carried ballots, every label's standing instructions (`null` before there could be any), and the last registry head read. */
+export type SelectionPoint = { accounts: string | null; bill: string | null; lanes: string | null; head: string }
 /** A's selection: which ballots count in one stage, from the registry's log, and the tree over everything received. */
 export type SelectionJournal = {
   v: 1; statement: 'selection'; manifest: number; bill: string; stage: number
@@ -52,6 +53,8 @@ export type SelectionJournal = {
   held: number
   beacon: string; result: 'counted' | 'none'; csel?: string; count?: number
   received: { root: string; shardBits: number; leafCount: number }
+  /** A `standing-v1` stage's: its delegation tree, and the hash of what the record says decides its instructions. */
+  delegations?: { root: string; shardBits: number; leafCount: number }; delegation?: string
   from: SelectionPoint; to: SelectionPoint
   /** The hash of the list of published registry heads after `from.head`, up to `to.head`. */
   heads: string
@@ -83,9 +86,36 @@ const HOUR = 3_600_000
 export const GENESIS_HEAD = '0'.repeat(64)
 export const headsHash = (heads: string[]) => hashOf('proof-heads', heads)
 
+/** What the record says of a `standing-v1` stage that its instructions are decided by (17.1, 17.2, 17.4). */
+export type DelegationFacts = {
+  topics: string[]; choices: string[]; planKey: string; stanceLockAt: string
+  /** The choice of every collective with a stance in force on it. */
+  stances: Record<string, string>
+  /** The `standing-v1` stages that close no later than it does, in the record's order. */
+  carriers: number[]
+}
+export const delegationHash = (d: DelegationFacts) => hashOf('proof-delegation', { carriers: d.carriers, choices: d.choices, planKey: d.planKey, stanceLockAt: d.stanceLockAt, stances: d.stances, topics: d.topics })
+/** Those facts, from every `standing-v1` stage on the record, in its order, and the counting stances (`countingStances`). */
+export function delegationFacts(
+  index: number, stages: (DelegStage & { topics: string[]; planKey: string; closesAt: string })[], counting: Map<number, Map<string, { choice: string; carry: boolean }>>,
+): DelegationFacts {
+  const s = stages.find((x) => x.index === index)
+  if (!s) throw new RangeError(`stage ${index} is not a delegation stage`)
+  const collectives = new Set([...counting.values()].flatMap((m) => [...m.keys()]))
+  const stances = Object.fromEntries([...collectives].map((c) => [c, stanceInForce(counting, stages, c, index)]).filter((x): x is [string, string] => x[1] !== null))
+  return {
+    topics: s.topics, choices: s.choices, planKey: s.planKey, stanceLockAt: s.stanceLockAt, stances,
+    carriers: stages.filter((x) => Date.parse(x.closesAt) <= Date.parse(s.closesAt)).map((x) => x.index).sort((a, b) => a - b),
+  }
+}
+
 /** What the record says of a stage whose `selection` receipt is being read. `stage` is its place among its bill's manifests. */
 export type SelectionFacts = {
   manifest: number; bill: string; stage: number; opensAt: string; closesAt: string
+  /** A `standing-v1` stage's `received.delegations`, and what decides its instructions. */
+  standing?: { delegations: Omit<ReceivedBody, 'manifest'>; facts: DelegationFacts }
+  /** When the first `standing-v1` stage on the record opened (`opensAt`), or `null` if it has none. */
+  standingSince: string | null
   received: Pick<ReceivedBody, 'root' | 'shardBits' | 'leafCount'>; tally: Pick<TallyBody, 'result' | 'reason' | 'valid' | 'invalid' | 'beacon' | 'commitments'>
 }
 
@@ -101,7 +131,7 @@ export async function checkSelection(journal: Uint8Array, facts: SelectionFacts,
   const point = (p: unknown): p is SelectionPoint => {
     const x = p as SelectionPoint
     const hash = (h: unknown) => typeof h === 'string' && /^[0-9a-f]{64}$/.test(h)
-    return typeof p === 'object' && p !== null && hash(x.head) && (x.accounts === null ? x.bill === null : hash(x.accounts) && (x.bill === null || hash(x.bill)))
+    return typeof p === 'object' && p !== null && hash(x.head) && [x.bill, x.lanes].every((h) => h === null || (hash(h) && x.accounts !== null)) && (x.accounts === null || hash(x.accounts))
   }
   if (typeof j !== 'object' || j === null || !point(j.from) || !point(j.to) || j.to.accounts === null || j.to.bill === null || !Number.isSafeInteger(j.held) || j.held < 0) {
     return { journal: null, problems: ['the journal is not a selection\'s'] }
@@ -120,17 +150,24 @@ export async function checkSelection(journal: Uint8Array, facts: SelectionFacts,
     if (j.from.head !== GENESIS_HEAD) problems.push('it starts from nothing in the middle of the registry\'s log')
     if (facts.stage !== 1) problems.push('a bill\'s later stage must go on from the stage before it')
   } else {
-    const before = earlier.filter((e) => e.to.accounts === j.from.accounts)
+    const before = earlier.filter((e) => e.to.accounts === j.from.accounts && e.to.lanes === j.from.lanes)
     if (!before.length) problems.push('it goes on from a state no earlier receipt left')
     else if (facts.stage === 1 ? j.from.bill !== null : !before.some((e) => e.bill === facts.bill && e.stage === facts.stage - 1 && e.to.bill === j.from.bill)) {
       problems.push('it does not go on from the bill\'s stage before it')
     }
   }
+  // instructions apply until they are replaced, so every proof reads them from the first stage that takes them on
+  if (j.to.lanes === null && (facts.standing || (facts.standingSince !== null && hour(facts.standingSince) <= hour(facts.closesAt) + j.held))) {
+    problems.push('it leaves out the standing instructions')
+  }
   const { root, shardBits, leafCount } = facts.received
+  const tree = facts.standing?.delegations
   const expected: SelectionJournal = {
     v: 1, statement: 'selection', manifest: facts.manifest, bill: facts.bill, stage: facts.stage, opens: hour(facts.opensAt), closes: hour(facts.closesAt), held: j.held,
     beacon, result: flood ? 'none' : 'counted', ...(flood ? {} : { csel: commitments?.csel ?? '', count: (valid ?? NaN) + (invalid ?? NaN) }),
-    received: { root, shardBits, leafCount }, from: j.from, to: j.to, heads: await headsHash(heads.slice(first, last + 1)),
+    received: { root, shardBits, leafCount },
+    ...(facts.standing && tree ? { delegations: { root: tree.root, shardBits: tree.shardBits, leafCount: tree.leafCount }, delegation: await delegationHash(facts.standing.facts) } : {}),
+    from: j.from, to: j.to, heads: await headsHash(heads.slice(first, last + 1)),
   }
   for (const k of new Set([...Object.keys(expected), ...Object.keys(j)]) as Set<keyof SelectionJournal>) {
     const [a, b] = [expected[k], j[k]]

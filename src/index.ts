@@ -73,6 +73,6 @@ export {
   type MachineRole, type MachineListing, type ContractComparison, type LogHead, type MachineListConfig, type MachineList,
 } from './machines.ts'
 export {
-  planHash, disclosureHash, resultHash, headsHash, journalBytes, expectedJournals, checkSelection,
-  type AggregationJournal, type PublishJournal, type SelectionFacts, type SelectionJournal, type SelectionPoint,
+  planHash, disclosureHash, resultHash, headsHash, delegationHash, delegationFacts, journalBytes, expectedJournals, checkSelection,
+  type AggregationJournal, type DelegationFacts, type PublishJournal, type SelectionFacts, type SelectionJournal, type SelectionPoint,
 } from './proofs.ts'

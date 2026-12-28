@@ -1,40 +1,64 @@
-// A `selection` receipt's journal, as a reader of the record checks it (SPEC.md 15.12). The registry, its stages and what the
-// reference selects are in tests/vectors/selection-v1.json.gz; the journals are what proof/ in Rust writes for the third of them.
+// A `selection` receipt's journal, as a reader of the record checks it (SPEC.md 15.12). The registries, their stages and what the
+// reference selects are in tests/vectors/selection-v1.json.gz; the journals are what proof/ in Rust writes for some of them.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { checkSelection, journalBytes, type SelectionFacts, type SelectionJournal } from '../src/index.ts'
+import { checkSelection, delegationFacts, journalBytes, type DelegationFacts, type SelectionFacts, type SelectionJournal } from '../src/index.ts'
 
 const at = (name: string) => readFileSync(new URL(`./vectors/${name}`, import.meta.url))
-type Stage = { manifest: number; bill: string; stage: number; opens: number; closes: number; beacon: string; result: 'counted' | 'none'; csel?: string; count?: number; received: { root: string; shardBits: number; leafCount: number } }
-const history = JSON.parse(gunzipSync(at('selection-v1.json.gz')).toString()).histories[2] as { published: { head: string }[]; stages: Stage[] }
-const journals = JSON.parse(at('selection-journals-v1.json').toString()) as Record<string, string>
-const heads = history.published.map((x) => x.head)
-const bytes = (s: Stage) => new TextEncoder().encode(journals[s.manifest]!)
-const factsOf = (s: Stage): SelectionFacts => ({
-  manifest: s.manifest, bill: s.bill, stage: s.stage, opensAt: new Date(s.opens * 3_600_000).toISOString(), closesAt: new Date(s.closes * 3_600_000).toISOString(), received: s.received,
-  tally: s.result === 'counted'
-    ? { result: 'counted', valid: s.count!, invalid: 0, beacon: s.beacon, commitments: { csel: s.csel!, verifyA: '', verifyB: '', ta: {}, tb: {} } }
-    : { result: 'none', reason: 'flood', beacon: s.beacon },
-} as SelectionFacts)
+type Root = { root: string; shardBits: number; leafCount: number }
+type Stage = {
+  manifest: number; bill: string; stage: number; opens: number; closes: number; beacon: string; result: 'counted' | 'none'; csel?: string; count?: number
+  received: Root; standing?: DelegationFacts & { delegations: Root }
+}
+type Standing = { index: number; billKey: string; opens: number | null; topics: string[]; choices: string[]; planKey: string; stanceLockAt: string; closesAt: string; counting: Record<string, { choice: string; carry: boolean }> }
+const histories = JSON.parse(gunzipSync(at('selection-v1.json.gz')).toString()).histories as { published: { head: string }[]; stages: Stage[]; standing?: Standing[] }[]
+const written = JSON.parse(at('selection-journals-v1.json').toString()) as Record<string, Record<string, string>>
+const iso = (hour: number) => new Date(hour * 3_600_000).toISOString()
+
+function world(n: number) {
+  const { published, stages, standing = [] } = histories[n]!
+  const journals = written[n]!
+  const counting = new Map(standing.map((x) => [x.index, new Map(Object.entries(x.counting))]))
+  const opened = standing.flatMap((x) => (x.opens === null ? [] : [x.opens]))
+  const factsOf = (s: Stage): SelectionFacts => ({
+    manifest: s.manifest, bill: s.bill, stage: s.stage, opensAt: iso(s.opens), closesAt: iso(s.closes), received: s.received,
+    ...(s.standing ? { standing: { delegations: s.standing.delegations, facts: delegationFacts(s.manifest, standing, counting) } } : {}),
+    standingSince: opened.length ? iso(Math.min(...opened)) : null,
+    tally: s.result === 'counted'
+      ? { result: 'counted', valid: s.count!, invalid: 0, beacon: s.beacon, commitments: { csel: s.csel!, verifyA: '', verifyB: '', ta: {}, tb: {} } }
+      : { result: 'none', reason: 'flood', beacon: s.beacon },
+  } as SelectionFacts)
+  const heads = published.map((x) => x.head)
+  const parsed = (s: Stage) => JSON.parse(journals[s.manifest]!) as SelectionJournal
+  const seen = stages.map(parsed)
+  const check = async (s: Stage, over: Partial<SelectionJournal> = {}, facts: Partial<SelectionFacts> = {}, hs = heads, earlier = seen) =>
+    (await checkSelection(journalBytes({ ...parsed(s), ...over }), { ...factsOf(s), ...facts }, hs, earlier)).problems.join('; ')
+  return { stages, journals, heads, factsOf, parsed, seen, check, bytes: (s: Stage) => new TextEncoder().encode(journals[s.manifest]!) }
+}
+const [plain, mixed, all] = Object.keys(written).map((n) => world(Number(n))) as [ReturnType<typeof world>, ReturnType<typeof world>, ReturnType<typeof world>]
 
 test('every stage\'s journal checks, each going on from the ones before', async () => {
-  const seen: SelectionJournal[] = []
-  for (const s of history.stages) {
-    const r = await checkSelection(bytes(s), factsOf(s), heads, seen)
-    assert.deepEqual(r.problems, [], `stage ${s.stage} of ${s.bill}`)
-    seen.push(r.journal!)
+  const all_: SelectionJournal[] = []
+  for (const w of [plain, mixed, all]) {
+    const seen: SelectionJournal[] = []
+    for (const s of w.stages) {
+      const r = await checkSelection(w.bytes(s), w.factsOf(s), w.heads, seen)
+      assert.deepEqual(r.problems, [], `stage ${s.stage} of ${s.bill}`)
+      seen.push(r.journal!)
+    }
+    all_.push(...seen)
   }
-  assert.ok(seen.some((j) => j.stage > 1) && seen.some((j) => j.stage === 1 && j.from.accounts !== null) && seen.some((j) => j.from.accounts === null))
+  assert.ok(all_.some((j) => j.stage > 1) && all_.some((j) => j.stage === 1 && j.from.accounts !== null) && all_.some((j) => j.from.accounts === null))
+  assert.ok(all_.some((j) => j.from.accounts !== null && j.from.lanes === null && j.to.lanes !== null), 'one is the first to read instructions')
+  assert.ok(all_.some((j) => j.from.lanes !== null) && all_.some((j) => j.to.lanes !== null && !j.delegation), 'one reads them beside a stage without delegation')
 })
 
 test('a journal that says anything else than the record is refused, and says why', async () => {
-  const seen = Object.values(journals).map((j) => JSON.parse(j) as SelectionJournal)
-  const second = history.stages.find((s) => s.stage === 2 && s.result === 'counted')!
-  const first = history.stages.find((s) => s.stage === 1 && s.result === 'counted')!
-  const check = async (s: Stage, over: Partial<SelectionJournal> = {}, facts: Partial<SelectionFacts> = {}, hs = heads, earlier = seen) =>
-    (await checkSelection(journalBytes({ ...(JSON.parse(journals[s.manifest]!) as SelectionJournal), ...over }), { ...factsOf(s), ...facts }, hs, earlier)).problems.join('; ')
+  const { stages, heads, factsOf, parsed, seen, check, journals } = plain
+  const second = stages.find((s) => s.stage === 2 && s.result === 'counted')!
+  const first = stages.find((s) => s.stage === 1 && s.result === 'counted')!
   assert.equal(await check(first), '')
   const f = factsOf(first)
   for (const [facts, why] of [
@@ -44,17 +68,17 @@ test('a journal that says anything else than the record is refused, and says why
     [{ tally: { result: 'none', reason: 'flood', beacon: first.beacon } }, /result/],
   ] as [Partial<SelectionFacts>, RegExp][]) assert.match(await check(first, {}, facts), why)
   // a head the record has and the proof didn't read, or the reverse
-  const i = heads.indexOf((JSON.parse(journals[first.manifest]!) as SelectionJournal).to.head)
+  const i = heads.indexOf(parsed(first).to.head)
   assert.match(await check(first, {}, {}, [...heads.slice(0, i - 1), 'ab'.repeat(32), ...heads.slice(i - 1)]), /heads/)
   assert.match(await check(first, {}, {}, heads.filter((_, k) => k !== i - 1)), /heads/)
   assert.match(await check(first, {}, {}, heads.slice(0, i)), /not the record's/)
   // where it starts
-  const j2 = JSON.parse(journals[second.manifest]!) as SelectionJournal
+  const j2 = parsed(second)
   assert.match(await check(second, {}, {}, heads, []), /no earlier receipt/)
-  assert.match(await check(second, { from: { accounts: null, bill: null, head: '0'.repeat(64) } }), /later stage must go on/)
+  assert.match(await check(second, { from: { accounts: null, bill: null, lanes: null, head: '0'.repeat(64) } }), /later stage must go on/)
   assert.match(await check(second, { from: { ...j2.from, bill: 'cd'.repeat(32) } }), /stage before it/)
   assert.match(await check(second, { from: { ...j2.from, bill: null } }), /stage before it/)
-  assert.match(await check(first, { from: { accounts: null, bill: null, head: heads[0]! } }), /from nothing/)
+  assert.match(await check(first, { from: { accounts: null, bill: null, lanes: null, head: heads[0]! } }), /from nothing/)
   // not a journal, or one with something in it that no program writes
   assert.match((await checkSelection(new Uint8Array([0xff]), f, heads, seen)).problems[0]!, /not JSON/)
   assert.match((await checkSelection(new TextEncoder().encode('{}'), f, heads, seen)).problems[0]!, /not a selection's/)
@@ -62,4 +86,29 @@ test('a journal that says anything else than the record is refused, and says why
   assert.match(await check(first, { extra: 1 } as Partial<SelectionJournal>), /extra/)
   // hours the registry held the stage open are the proof's own word for a reader to see
   assert.equal(await check(first, { held: 5 }), '')
+})
+
+test('what decides the instructions, and that they were read, is held to the record', async () => {
+  const { stages, factsOf, parsed, seen, heads, check } = all
+  const s = stages.find((x) => x.standing && x.stage === 1 && parsed(x).from.lanes === null)!
+  const f = factsOf(s).standing!
+  assert.equal(await check(s), '')
+  const facts = (over: Partial<DelegationFacts>) => ({ standing: { ...f, facts: { ...f.facts, ...over } } })
+  const other = Object.fromEntries([...Object.entries(f.facts.stances), ['blues', f.facts.choices[0]!]])
+  for (const over of [{ stances: other }, { topics: [...f.facts.topics, '99'] }, { choices: [...f.facts.choices].reverse() }, { planKey: '00'.repeat(32) }, { stanceLockAt: iso(0) }, { carriers: [] }]) {
+    assert.match(await check(s, {}, facts(over)), /^its delegation is not the record's$/)
+  }
+  assert.match(await check(s, {}, { standing: { ...f, delegations: { ...f.delegations, leafCount: 1 } } }), /^its delegations is not/)
+  assert.match(await check(s, {}, { standing: undefined }), /its delegations? is not/)
+  // a proof that read no instructions, at a stage that takes them, at one that doesn't, and before there were any
+  const to = (x: Stage) => ({ to: { ...parsed(x).to, lanes: null } })
+  assert.match(await check(s, to(s)), /leaves out the standing instructions/)
+  const beside = stages.find((x) => !x.standing)!
+  assert.match(await check(beside, to(beside)), /leaves out the standing instructions/)
+  assert.equal(await check(beside, to(beside), { standingSince: iso(beside.closes + parsed(beside).held + 1) }), '')
+  assert.match(await check(beside, to(beside), { standingSince: iso(beside.closes + parsed(beside).held) }), /leaves out/)
+  // or one that goes on from the accounts another left, without the instructions it left with them
+  const next = stages.find((x) => parsed(x).from.lanes !== null)!
+  assert.match(await check(next, { from: { ...parsed(next).from, lanes: null } }), /no earlier receipt/)
+  assert.match(await check(next, { from: { ...parsed(next).from, lanes: 'ab'.repeat(32) } }, {}, heads, seen), /no earlier receipt/)
 })

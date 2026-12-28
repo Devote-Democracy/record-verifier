@@ -5,6 +5,7 @@
 use crate::json::{n, obj, s, Json};
 use crate::rlog::{Chain, Entry};
 use crate::rules::{Account, Clock, Env, Event, Id, Outcome, Set, Settings, Via, Who, NONE, OWN};
+use crate::standing::{Lane, Lanes, Part, Placed, Public, SignedSet};
 use crate::{b64u, domain, ensure, hash, hex, Result};
 use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -67,6 +68,27 @@ pub struct Input {
     pub leaves: Vec<Leaf>,
     /// The seeds of the padding leaves (14.3).
     pub padding: Vec<[u8; 32]>,
+    /// Every label's instructions, as an earlier proof left them; empty if no stage that takes them had opened by then.
+    #[serde(with = "serde_bytes")]
+    pub lanes: Vec<u8>,
+    /// Needed once a stage that takes instructions has opened, whether or not this is one: they apply until they are replaced.
+    pub delegation: Option<Delegation>,
+}
+/// The instructions that came between the state the proof starts from and the stage's close, and the ones the stage carried.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Delegation {
+    pub sets: Vec<SignedSet>,
+    /// In order of arrival, then digest.
+    pub parts: Vec<Part>,
+    /// Only for a `standing-v1` stage.
+    pub stage: Option<Standing>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Standing {
+    pub public: Public,
+    /// The delegation tree's leaves and padding (17.6), as the ballots' above.
+    pub leaves: Vec<Leaf>,
+    pub padding: Vec<[u8; 32]>,
 }
 
 /// The journal, and the state the next proofs start from.
@@ -74,6 +96,8 @@ pub struct Done {
     pub journal: Vec<u8>,
     pub accounts: Vec<u8>,
     pub carried: Vec<u8>,
+    /// Empty if the proof read no instructions.
+    pub lanes: Vec<u8>,
 }
 
 /// One label as the registry's log leaves it.
@@ -104,6 +128,8 @@ struct Carried {
     bill: String,
     /// Label (its place in the state), the stage the ballot was cast in, its digest, and the hour it was cast.
     ballots: Vec<(u32, u64, [u8; 32], i64)>,
+    /// The instructions already in the bill's next stage.
+    placed: Vec<Placed>,
 }
 
 fn place(names: &mut Vec<String>, name: &str) -> usize {
@@ -359,6 +385,14 @@ struct Close {
     eligible: usize,
     /// Places in `Replay::cast`.
     counted: Vec<Id>,
+    /// The parts selected for the labels whose instruction decides, from what had arrived by then: digest and carrier.
+    followed: Vec<([u8; 32], u64)>,
+}
+/// What arrives: a ballot or a part, by its place in the input.
+#[derive(Clone, Copy)]
+enum Arrival {
+    Ballot(usize),
+    Part(usize),
 }
 struct Replay<'a> {
     input: &'a Input,
@@ -379,6 +413,16 @@ struct Replay<'a> {
     /// Ballots that came before the log opened the stage.
     early: Vec<usize>,
     close: Option<Close>,
+    /// Every label's instructions, if the proof reads them.
+    lanes: Option<Vec<Lane>>,
+    /// The stage takes instructions.
+    standing: bool,
+}
+
+/// The device a voting key is, if it is or was the label's voting device.
+fn voted_with(l: &Label, key: &[u8]) -> Option<Id> {
+    let device = b64u(&Sha256::new().chain_update(SPKI).chain_update(key).finalize());
+    l.names.iter().position(|d| *d == device).map(|d| d as Id + 2).filter(|d| l.voting.has(*d))
 }
 
 impl Replay<'_> {
@@ -518,14 +562,18 @@ impl Replay<'_> {
                     continue;
                 }
                 let (stage, start, len, held) = was.expect("a bill that closed was there");
-                let c = self.close.get_or_insert(Close { stage, start, len, held, flooded: false, eligible: 0, counted: vec![] });
+                let c = self.close.get_or_insert(Close { stage, start, len, held, flooded: false, eligible: 0, counted: vec![], followed: vec![] });
                 ensure((c.stage, c.start, c.len, c.held) == (stage, start, len, held), "the stage closed at two clocks")?;
                 c.eligible += 1;
                 match outcome {
                     Outcome::None => {}
                     Outcome::NoResult => c.flooded = true,
                     Outcome::Ballot(b) => c.counted.push(b),
-                    Outcome::Unresolved(_) => return Err("an instruction decided a stage without delegation".into()),
+                    Outcome::Unresolved(f) => {
+                        let stage = self.input.delegation.as_ref().and_then(|d| d.stage.as_ref());
+                        let (lanes, x) = self.lanes.as_ref().zip(stage).ok_or("an instruction decided a stage without delegation")?;
+                        c.followed.extend(lanes[i].select(f, &x.public).map(|(stage, digest)| (digest, stage)));
+                    }
                 }
             }
             // where a stage follows at once, its cutoff isn't this one: the next proof's
@@ -542,9 +590,7 @@ impl Replay<'_> {
         let at = self.label(&x.label)?;
         let now = self.st.now;
         let l = &mut self.st.labels[at];
-        let device = b64u(&Sha256::new().chain_update(SPKI).chain_update(&x.key).finalize());
-        let device = l.names.iter().position(|d| *d == device).map(|d| d as Id + 2).filter(|d| l.voting.has(*d));
-        let device = device.ok_or("a ballot from a device that never voted for its label")?;
+        let device = voted_with(l, &x.key).ok_or("a ballot from a device that never voted for its label")?;
         let bill = l.account.bill(self.bill);
         let closed = self.close.is_some();
         if !closed && bill.is_none_or(|b| b.waiting || now < b.start) {
@@ -571,10 +617,57 @@ impl Replay<'_> {
         Ok(())
     }
 
+    /// A stage that takes no instructions has none in it, whatever its voters send for others.
+    fn only_where_standing(&mut self) {
+        if self.lanes.is_some() && !self.standing && self.close.is_none() {
+            let id = self.bill;
+            self.st.labels.iter_mut().for_each(|l| l.account.drop_instructed(id));
+        }
+    }
+
+    /// Takes a part of an instruction in, and the instruction with the last part of a set.
+    fn part(&mut self, i: usize) -> Result<()> {
+        let d = self.input.delegation.as_ref().expect("parts come with it");
+        let Part { at: arrived_at, set, part } = d.parts[i];
+        let x = &d.sets[set as usize];
+        let at = self.label(&x.label)?;
+        let (now, known) = (self.st.now, self.st.labels.len());
+        let l = &mut self.st.labels[at];
+        let id = voted_with(l, &x.key).ok_or("an instruction from a device that never voted for its label")?;
+        // one for a stage the log hasn't opened yet isn't late
+        let late = x.manifest == self.input.manifest
+            && l.account.bill(self.bill).is_some_and(|b| self.close.is_some() || (!b.waiting && now >= b.start && (!b.is_open(now) || b.cut(now))));
+        let lanes = self.lanes.as_mut().expect("read with the parts");
+        lanes.resize_with(known, Lane::default);
+        let added = lanes[at].add(x, part, arrived_at, late, l.account.coerce != 0).ok_or("an instruction with two rules")?;
+        let Some(handle) = added.arrived.filter(|_| i64::from(x.epoch) == l.account.epoch) else { return Ok(()) };
+        let who = Who { id, vd: l.account.vd == id, ..Who::default() };
+        // an account may refuse it, as it may a ballot
+        let _ = l.account.step(&self.cfg, now, &Event::SetDeleg { who, follow: handle });
+        self.only_where_standing();
+        Ok(())
+    }
+
+    fn arrive(&mut self, a: Arrival) -> Result<()> {
+        match a {
+            Arrival::Ballot(i) => self.ballot(i),
+            Arrival::Part(i) => self.part(i),
+        }
+    }
+
     /// The state to start the next proofs from, as the tick that closed the stage leaves it.
-    fn save(&self) -> (Vec<u8>, Vec<u8>) {
+    fn save(&self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let mut st = self.st.clone();
         let mut ballots = vec![];
+        let mut placed = vec![];
+        let lanes = self.lanes.clone().map(|mut lanes| {
+            lanes.resize_with(st.labels.len(), Lane::default);
+            for (i, (lane, l)) in lanes.iter_mut().zip(&mut st.labels).enumerate() {
+                placed.extend(l.account.instructed(self.bill).map(|b| (i as u32, b)));
+                lane.ins = core::mem::take(&mut l.account.ins);
+            }
+            Lanes(lanes)
+        });
         for (i, l) in st.labels.iter().enumerate() {
             if let Some(b) = l.account.bill(self.bill).filter(|b| b.cc != NONE) {
                 let (stage, digest) = self.cast[b.cc as usize - 1];
@@ -591,27 +684,32 @@ impl Replay<'_> {
         st.labels.iter_mut().for_each(|l| l.account.each_bill(&mut |x| *x = to[x]));
         st.bills = used.iter().map(|x| core::mem::take(&mut st.bills[*x as usize - 1])).collect();
         let bytes = |x: postcard::Result<Vec<u8>>| x.expect("a state always serialises");
-        (bytes(postcard::to_stdvec(&st)), bytes(postcard::to_stdvec(&Carried { bill: self.input.bill.clone(), ballots })))
+        (
+            bytes(postcard::to_stdvec(&st)),
+            bytes(postcard::to_stdvec(&Carried { bill: self.input.bill.clone(), ballots, placed })),
+            lanes.map_or(vec![], |l| bytes(postcard::to_stdvec(&l))),
+        )
     }
 }
 
-/// The hashes a journal names two states by.
-fn names(accounts: &[u8], carried: &[u8]) -> (Json, Json) {
-    if accounts.is_empty() {
-        return (Json::Null, Json::Null);
-    }
+/// What a journal calls a state: the hash of its accounts, and those of the parts that go with them.
+fn point(accounts: &[u8], carried: &[u8], lanes: &[u8], head: String) -> Json {
     let a = hash("proof-accounts", &[accounts]);
-    let b = if carried.is_empty() { Json::Null } else { s(hex(&hash("proof-bill", &[&a, carried]))) };
-    (s(hex(&a)), b)
+    let with = |name, x: &[u8]| if x.is_empty() { Json::Null } else { s(hex(&hash(name, &[&a, x]))) };
+    obj([
+        ("accounts", if accounts.is_empty() { Json::Null } else { s(hex(&a)) }),
+        ("bill", with("proof-bill", carried)),
+        ("lanes", with("proof-lanes", lanes)),
+        ("head", s(head)),
+    ])
 }
 
 /// The statement. Its journal is `SelectionJournal` of `src/proofs.ts`.
 pub fn selection(input: &Input) -> Result<Done> {
     let mut r = start(input)?;
-    let from = names(&input.accounts, &input.carried);
-    let from_head = hex(&r.st.published);
-    let begun = r.st.chain.clone();
-    let mut chain = begun;
+    let from = point(&input.accounts, &input.carried, &input.lanes, hex(&r.st.published));
+    let mut chain = r.st.chain.clone();
+    let arrivals = arrivals(input, chain.at)?;
     let mut last_head = r.st.published;
     let mut heads = vec![];
     let mut published = input.published.iter();
@@ -623,13 +721,14 @@ pub fn selection(input: &Input) -> Result<Done> {
         let said = chain.read(e)?;
         if saved.is_none() {
             if let Some((at, json)) = said {
-                while next < input.ballots.len() && input.ballots[next].at < at {
-                    r.ballot(next)?;
+                while next < arrivals.len() && arrivals[next].0 < at {
+                    r.arrive(arrivals[next].1)?;
                     next += 1;
                 }
                 let k: Kind = parse(json)?;
                 ensure(k.at == at, "an entry's time isn't the one it is chained under")?;
                 r.apply(&k.k, json)?;
+                r.only_where_standing();
                 for i in core::mem::take(&mut r.early) {
                     r.ballot(i)?;
                 }
@@ -648,16 +747,18 @@ pub fn selection(input: &Input) -> Result<Done> {
             }
         }
     }
-    let (accounts, carried) = saved.ok_or("the stage doesn't close in this log")?;
+    let (accounts, carried, lanes) = saved.ok_or("the stage doesn't close in this log")?;
     ensure(next_head.is_none() && last_head == chain.head && !heads.is_empty(), "the log doesn't end at a published head")?;
     // what came after the tick that closed the stage: received, late
-    for i in next..input.ballots.len() {
-        r.ballot(i)?;
+    for (_, a) in &arrivals[next..] {
+        r.arrive(*a)?;
     }
     ensure(r.early.is_empty(), "a ballot for a stage that never opened")?;
 
     let close = r.close.as_ref().expect("saved when it closed");
-    let (root, shard_bits, leaf_count) = received(input, &r, close.eligible)?;
+    let tree = |x: ([u8; 32], usize, usize)| obj([("root", s(hex(&x.0))), ("shardBits", n(x.1)), ("leafCount", n(x.2))]);
+    let chains = r.order.iter().map(|at| (r.st.labels[*at].name.as_str(), ballot_links(&r.links[at]))).collect();
+    let root = received(["slot", "chain-start", "chain"], &input.leaves, chains, &input.padding, close.eligible)?;
     let mut journal = vec![
         ("v", n(1)),
         ("statement", s("selection")),
@@ -669,21 +770,56 @@ pub fn selection(input: &Input) -> Result<Done> {
         ("held", Json::Num(close.held.try_into().map_err(|_| "a clock held for less than no time")?)),
         ("beacon", s(hex(&input.beacon))),
         ("result", s(if close.flooded { "none" } else { "counted" })),
-        ("received", obj([("root", s(hex(&root))), ("shardBits", n(shard_bits)), ("leafCount", n(leaf_count))])),
-        ("from", obj([("accounts", from.0), ("bill", from.1), ("head", s(from_head))])),
+        ("received", tree(root)),
+        ("from", from),
+        ("to", point(&accounts, &carried, &lanes, hex(&last_head))),
         ("heads", s(hex(&hash("proof-heads", &[&Json::Arr(heads).bytes()])))),
     ];
-    let to = names(&accounts, &carried);
-    journal.push(("to", obj([("accounts", to.0), ("bill", to.1), ("head", s(hex(&last_head)))])));
+    let standing = input.delegation.as_ref().and_then(|d| d.stage.as_ref());
+    if let (Some(x), Some(lanes)) = (standing, &r.lanes) {
+        let mut chains: Vec<_> =
+            lanes.iter().zip(&r.st.labels).filter_map(|(lane, l)| Some((l.name.as_str(), lane.chain(input.manifest)?))).collect();
+        chains.sort_by_key(|(_, (first, _))| *first);
+        let chains = chains.into_iter().map(|(name, (_, links))| (name, links)).collect();
+        let root = received(["deleg-slot", "deleg-chain-start", "deleg-chain"], &x.leaves, chains, &x.padding, close.eligible)?;
+        journal.push(("delegations", tree(root)));
+        journal.push(("delegation", s(hex(&x.public.digest()))));
+    }
     if !close.flooded {
         let mut c: Vec<_> = close.counted.iter().map(|b| r.cast[*b as usize - 1]).map(|(stage, digest)| (digest, stage)).collect();
+        c.extend(&close.followed);
         c.sort_unstable();
         ensure(c.windows(2).all(|w| w[0] < w[1]), "a ballot is selected twice")?;
         let list: Vec<String> = c.iter().map(|(d, stage)| format!("{{\"ballot\":\"{}\",\"stage\":{stage}}}", hex(d))).collect();
         journal.push(("csel", s(hex(&hash("csel", &[format!("[{}]", list.join(",")).as_bytes()])))));
         journal.push(("count", n(c.len())));
     }
-    Ok(Done { journal: obj(journal).bytes(), accounts, carried })
+    Ok(Done { journal: obj(journal).bytes(), accounts, carried, lanes })
+}
+
+/// Everything that arrives, in order. An instruction from before the starting state would be one the proof before left out.
+fn arrivals(input: &Input, since: u64) -> Result<Vec<(u64, Arrival)>> {
+    let mut all: Vec<((u64, [u8; 32], bool), Arrival)> =
+        input.ballots.iter().enumerate().map(|(i, x)| ((x.at, x.digest, false), Arrival::Ballot(i))).collect();
+    if let Some(d) = &input.delegation {
+        for (i, p) in d.parts.iter().enumerate() {
+            ensure(p.at >= since, "an instruction from before the starting state")?;
+            let digest = d.sets.get(p.set as usize).and_then(|x| x.parts.get(p.part as usize)).ok_or("a part of no set")?;
+            all.push(((p.at, *digest, true), Arrival::Part(i)));
+        }
+        let parts = &all[input.ballots.len()..];
+        ensure(parts.windows(2).all(|w| w[0].0 < w[1].0), "the instructions aren't in order of arrival")?;
+    }
+    all.sort_by_key(|x| x.0);
+    Ok(all.into_iter().map(|(k, a)| (k.0, a)).collect())
+}
+
+/// Checks a voting key's signature.
+fn signed(key: &[u8], sig: &[u8], said: &[u8], or: &str) -> Result<()> {
+    ensure(key.len() == 65 && key[0] == 4 && sig.len() == 64, "a voting key or its signature has the wrong form")?;
+    let key = VerifyingKey::from_sec1_bytes(key).map_err(|_| "a voting key isn't a point on the curve")?;
+    let sig = Signature::from_slice(sig).map_err(|_| "a signature is out of range")?;
+    key.verify(said, &sig).map_err(|_| or.into())
 }
 
 /// Reads the starting state and checks everything about the ballots that doesn't need the replay.
@@ -698,6 +834,23 @@ fn start(input: &Input) -> Result<Replay<'_>> {
     let known = st.bills.iter().any(|b| *b == input.bill);
     ensure(known != input.carried.is_empty(), "a bill's first stage starts without carried ballots, and every other with them")?;
     let bill = place(&mut st.bills, &input.bill) as Id + 1;
+    let lanes = match &input.delegation {
+        None => {
+            ensure(input.lanes.is_empty(), "the starting state has instructions, and the proof doesn't read them")?;
+            None
+        }
+        Some(_) if input.lanes.is_empty() => Some(vec![]),
+        Some(_) => {
+            let Lanes(mut lanes) = postcard::from_bytes(&input.lanes).map_err(|_| read)?;
+            ensure(lanes.len() == st.labels.len(), read)?;
+            lanes.iter_mut().zip(&mut st.labels).for_each(|(lane, l)| l.account.ins = core::mem::take(&mut lane.ins));
+            Some(lanes)
+        }
+    };
+    let standing = input.delegation.as_ref().is_some_and(|d| d.stage.is_some());
+    for x in input.delegation.iter().flat_map(|d| &d.sets) {
+        signed(&x.key, &x.sig, &x.said(), "an instruction its voting key didn't sign")?;
+    }
     let mut cast = vec![];
     if !input.carried.is_empty() {
         let c: Carried = postcard::from_bytes(&input.carried).map_err(|_| read)?;
@@ -706,6 +859,9 @@ fn start(input: &Input) -> Result<Replay<'_>> {
             cast.push((stage, digest));
             let l = st.labels.get_mut(l as usize).ok_or(read)?;
             ensure(l.account.carry(bill, cast.len() as Id, at, st.now), read)?;
+        }
+        for (l, ballot) in c.placed {
+            ensure(st.labels.get_mut(l as usize).ok_or(read)?.account.place(bill, ballot), read)?;
         }
     }
     let carried = cast.len();
@@ -721,10 +877,7 @@ fn start(input: &Input) -> Result<Replay<'_>> {
             input.manifest,
             x.seq
         );
-        ensure(x.key.len() == 65 && x.key[0] == 4 && x.sig.len() == 64, "a voting key or its signature has the wrong form")?;
-        let key = VerifyingKey::from_sec1_bytes(&x.key).map_err(|_| "a voting key isn't a point on the curve")?;
-        let signature = Signature::from_slice(&x.sig).map_err(|_| "a signature is out of range")?;
-        key.verify(&[&sig[..], said.as_bytes()].concat(), &signature).map_err(|_| "a ballot its voting key didn't sign")?;
+        signed(&x.key, &x.sig, &[&sig[..], said.as_bytes()].concat(), "a ballot its voting key didn't sign")?;
         cast.push((input.manifest, x.digest));
     }
     // 23 minus the beacon mod 24 (section 16)
@@ -732,7 +885,7 @@ fn start(input: &Input) -> Result<Replay<'_>> {
     let by_name = st.labels.iter().enumerate().map(|(i, l)| (l.name.clone(), i)).collect();
     let mut r = Replay {
         input,
-        cfg: Settings::HOURS,
+        cfg: Settings { deleg: lanes.is_some(), ..Settings::HOURS },
         st,
         by_name,
         bill,
@@ -744,6 +897,8 @@ fn start(input: &Input) -> Result<Replay<'_>> {
         order: vec![],
         early: vec![],
         close: None,
+        lanes,
+        standing,
     };
     r.mark_all(bill);
     Ok(r)
@@ -768,44 +923,50 @@ fn tree(leaves: &[[u8; 32]]) -> [u8; 32] {
     }
 }
 
-/// Every label's chain, and padding up to one leaf for each label the stage closed for.
-fn received(input: &Input, r: &Replay, eligible: usize) -> Result<([u8; 32], usize, usize)> {
-    let mut given = BTreeMap::new();
-    for l in &input.leaves {
+/// The links of a label's ballots (14.2).
+fn ballot_links(links: &[Link]) -> Vec<String> {
+    let mut links: Vec<&Link> = links.iter().collect();
+    links.sort_by_key(|l| (l.epoch, l.seq));
+    let mut note = false;
+    let line = |(i, l): (usize, &Link)| {
+        note |= l.coerced;
+        let (ballot, epoch, late, n, seq) = (hex(&l.digest), l.epoch, l.late, i + 1, l.seq);
+        format!("{{\"ballot\":\"{ballot}\",\"coercionNote\":{note},\"epoch\":{epoch},\"late\":{late},\"n\":{n},\"seq\":{seq}}}")
+    };
+    links.into_iter().enumerate().map(line).collect()
+}
+
+/// A tree over every label's chain, and padding up to one leaf for each label the stage closed for. `chains` are in the order their
+/// first link came; `names` are the slot's, the chain's start's and its links' domains.
+fn received(
+    names: [&str; 3],
+    given: &[Leaf],
+    chains: Vec<(&str, Vec<String>)>,
+    padding: &[[u8; 32]],
+    eligible: usize,
+) -> Result<([u8; 32], usize, usize)> {
+    let mut of = BTreeMap::new();
+    for l in given {
         ensure(l.sealed.len() == 80, "a sealed view has the wrong length")?;
-        ensure(given.insert(l.label.as_str(), l).is_none(), "two leaves for one label")?;
+        ensure(of.insert(l.label.as_str(), l).is_none(), "two leaves for one label")?;
     }
-    ensure(given.len() == r.order.len(), "a leaf for a label that sent nothing")?;
+    ensure(of.len() == chains.len(), "a leaf for a label that sent nothing")?;
+    let sent = chains.len();
     let mut slots = BTreeSet::new();
     let mut leaves: Vec<([u8; 32], [u8; 32])> = vec![];
-    for at in &r.order {
-        let leaf = given.get(r.st.labels[*at].name.as_str()).ok_or("a label that sent a ballot has no leaf")?;
-        let slot = hash("slot", &[&leaf.chain_key]);
+    for (label, links) in chains {
+        let leaf = of.get(label).ok_or("a label that sent a ballot has no leaf")?;
+        let slot = hash(names[0], &[&leaf.chain_key]);
         // two labels with one chain key: the first to arrive has the leaf, and the other is padded
         if !slots.insert(slot) {
             continue;
         }
-        let mut links: Vec<&Link> = r.links[at].iter().collect();
-        links.sort_by_key(|l| (l.epoch, l.seq));
-        let mut head = hash("chain-start", &[&leaf.chain_key]);
-        let mut note = false;
-        for (i, l) in links.into_iter().enumerate() {
-            note |= l.coerced;
-            let link = format!(
-                "{{\"ballot\":\"{}\",\"coercionNote\":{note},\"epoch\":{},\"late\":{},\"n\":{},\"seq\":{}}}",
-                hex(&l.digest),
-                l.epoch,
-                l.late,
-                i + 1,
-                l.seq
-            );
-            head = hash("chain", &[&head, link.as_bytes()]);
-        }
+        let head = links.iter().fold(hash(names[1], &[&leaf.chain_key]), |head, link| hash(names[2], &[&head, link.as_bytes()]));
         leaves.push((slot, sha(&[&[0], &slot, &head, &leaf.sealed])));
     }
     // a label that sent something never pads, so a leaf is only ever hidden as padding if its slot isn't made from a seed
-    ensure(leaves.len() + input.padding.len() == eligible.max(r.order.len()), "the padding doesn't make one leaf for each label")?;
-    for seed in &input.padding {
+    ensure(leaves.len() + padding.len() == eligible.max(sent), "the padding doesn't make one leaf for each label")?;
+    for seed in padding {
         let block = |i: u8| hash("dummy-leaf", &[seed, &[i]]);
         let (slot, last) = (block(0), block(4));
         ensure(slots.insert(slot), "two leaves share a slot")?;

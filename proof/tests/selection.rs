@@ -29,6 +29,11 @@ fn check(s: &Stage, d: &Done, whom: &str) {
         want["csel"] = json!(csel);
         want["count"] = json!(count);
     }
+    if let Some(x) = &s.standing {
+        let r = &x.delegations;
+        want["delegations"] = json!({ "root": r.root, "shardBits": r.shard_bits, "leafCount": r.leaf_count });
+        want["delegation"] = j["delegation"].clone();
+    }
     assert_eq!(j, want, "{whom}");
 }
 
@@ -58,6 +63,7 @@ fn replay(hist: &History, n: usize) -> BTreeMap<u64, Done> {
         if let Some(e) = earlier {
             let (was, is) = (journal(&done[&e.manifest]), journal(&d));
             assert_eq!(is["from"]["accounts"], was["to"]["accounts"], "{whom}");
+            assert_eq!(is["from"]["lanes"], was["to"]["lanes"], "{whom}");
             assert_eq!(is["from"]["bill"], if s.stage > 1 { was["to"]["bill"].clone() } else { Value::Null }, "{whom}");
         }
         done.insert(s.manifest, d);
@@ -75,16 +81,14 @@ fn every_stage_comes_out_as_the_reference_selects_it() {
     });
 }
 
-/// The journals of one history, which `tests/selection.test.ts` checks as a reader of the record would.
+const JOURNALS: [usize; 3] = [2, 7, 11];
+/// The journals of some histories, by their place in the file and their manifest, which `tests/selection.test.ts` checks as a reader of the record would.
 #[test]
 fn the_checkers_journals_are_these() {
     let f = file();
-    let done = replay(&f.histories[2], 2);
-    let is: Value = done
-        .iter()
-        .map(|(m, d)| (m.to_string(), Value::from(String::from_utf8(d.journal.clone()).unwrap())))
-        .collect::<serde_json::Map<_, _>>()
-        .into();
+    let text = |d: &Done| Value::from(String::from_utf8(d.journal.clone()).unwrap());
+    let one = |n: usize| replay(&f.histories[n], n).iter().map(|(m, d)| (m.to_string(), text(d))).collect::<serde_json::Map<_, _>>();
+    let is: Value = JOURNALS.iter().map(|n| (n.to_string(), one(*n).into())).collect::<serde_json::Map<_, _>>().into();
     let path = "../tests/vectors/selection-journals-v1.json";
     if std::env::var("WRITE_VECTORS").is_ok() {
         std::fs::write(path, serde_json::to_string_pretty(&is).unwrap() + "\n").unwrap();
@@ -135,6 +139,7 @@ fn where_it_starts_changes_nothing_it_says_of_the_stage() {
                 j["heads"] = Value::Null;
                 j["to"]["accounts"] = Value::Null;
                 j["to"]["bill"] = Value::Null;
+                j["to"]["lanes"] = Value::Null;
             }
             assert_eq!(a, b);
             both += 1;
@@ -334,6 +339,7 @@ fn a_known_device_that_never_voted_casts_nothing() {
     };
     let run = |signer: &SigningKey| {
         let mut i = scene(&file()).2;
+        i.delegation = None;
         let log = [
             json!({ "k": "enrol", "at": 1, "now": 0, "label": "L", "vd": device(&key(1)), "bills": {} }),
             json!({ "k": "stage", "at": 2, "now": 0, "bill": "b", "start": 0, "len": 30, "later": [] }),
@@ -372,6 +378,7 @@ fn a_tree_of_more_than_one_shard() {
     let facts: Value = (1..=n).map(|i| (format!("L{i}"), json!({ "oldKeyPC": false, "personDevs": [] }))).collect::<serde_json::Map<_, _>>().into();
     log.push(entry(n + 2, json!({ "k": "tick", "at": n + 2, "now": 0, "down": false, "facts": facts })));
     let mut i = scene(&f).2;
+    i.delegation = None;
     (i.manifest, i.bill, i.log, i.published) = (1, "b".into(), log, vec![n + 2]);
     (i.ballots, i.leaves) = (vec![], vec![]);
     i.padding = (0..f.padding.labels).map(|x| [&[0; 28][..], &x.to_be_bytes()].concat().try_into().unwrap()).collect();
@@ -379,4 +386,125 @@ fn a_tree_of_more_than_one_shard() {
     let want = &f.padding.received;
     assert_eq!(r, &json!({ "root": want.root, "shardBits": want.shard_bits, "leafCount": want.leaf_count }));
     assert_eq!(want.shard_bits, 1);
+}
+
+/// A stage that takes instructions and selects some parts, with an earlier proof to start from: its input and honest journal.
+fn standing_scene(f: &common::File) -> (Input, Value) {
+    let find = |hist: &History| {
+        let s = hist.stages.iter().find(|s| {
+            let of = |i: &Input| i.delegation.as_ref().map_or(0, |d| d.sets.iter().filter(|x| x.manifest == s.manifest).count());
+            s.stage == 1 && s.standing.is_some() && s.result == "counted" && of(&hist.input(s, None)) >= 3
+        })?;
+        let mut i = hist.input(s, None);
+        let j = journal(&selection(&i).unwrap());
+        // with no instruction read, fewer are counted: some of them decide
+        let d = i.delegation.as_mut().unwrap();
+        d.parts.clear();
+        let x = d.stage.as_mut().unwrap();
+        x.padding = (0..s.received.leaf_count).map(|n| [&n.to_be_bytes()[..], &[7; 28]].concat().try_into().unwrap()).collect();
+        x.leaves.clear();
+        let without = journal(&selection(&i).unwrap());
+        (without["count"] != j["count"]).then(|| (hist.input(s, None), j))
+    };
+    f.histories.iter().find_map(find).expect("a stage instructions decide")
+}
+
+#[test]
+fn an_instruction_must_be_the_voters_own() {
+    let (honest, _) = standing_scene(&file());
+    let change = |f: &dyn Fn(&mut count_proof::selection::Delegation)| {
+        let mut i = honest.clone();
+        f(i.delegation.as_mut().unwrap());
+        refused(&i)
+    };
+    let other = honest.delegation.as_ref().unwrap().sets.iter().map(|x| &x.label).find(|l| **l != honest.delegation.as_ref().unwrap().sets[0].label);
+    let changes: [&dyn Fn(&mut count_proof::selection::Delegation); 8] = [
+        &|d| d.sets[0].dseq += 1,
+        &|d| d.sets[0].epoch += 1,
+        &|d| d.sets[0].manifest += 1,
+        &|d| d.sets[0].label.clone_from(other.unwrap()),
+        &|d| d.sets[0].plan[0] ^= 1,
+        &|d| d.sets[0].parts[0][0] ^= 1,
+        &|d| d.sets[0].rule.follow.push(count_proof::standing::Follow { collective: "blues".into(), topics: None }),
+        &|d| _ = d.sets[0].parts.pop(),
+    ];
+    for c in changes {
+        assert!(change(c).contains("didn't sign"));
+    }
+    // a key of the prover's own
+    use p256::ecdsa::{signature::Signer, Signature, SigningKey};
+    let sign = |x: &mut count_proof::standing::SignedSet| {
+        let key = SigningKey::from_slice(&[7; 32]).unwrap();
+        let sig: Signature = key.sign(&x.said());
+        (x.key, x.sig) = (key.verifying_key().to_encoded_point(false).as_bytes().to_vec(), sig.to_bytes().to_vec());
+    };
+    assert!(change(&|d| sign(&mut d.sets[0])).contains("never voted for its label"));
+    assert!(change(&|d| d.parts.swap(0, 1)).contains("order of arrival"));
+    assert!(change(&|d| d.parts.insert(0, d.parts[0])).contains("order of arrival"));
+    assert!(change(&|d| d.parts[0].part = 99).contains("a part of no set"));
+}
+
+#[test]
+fn what_the_record_says_of_a_stage_is_in_its_journal() {
+    let (honest, was) = standing_scene(&file());
+    let with = |f: &dyn Fn(&mut count_proof::standing::Public)| {
+        let mut i = honest.clone();
+        f(&mut i.delegation.as_mut().unwrap().stage.as_mut().unwrap().public);
+        journal(&selection(&i).unwrap())
+    };
+    let changes: [&dyn Fn(&mut count_proof::standing::Public); 6] = [
+        &|p| p.stances.clear(),
+        &|p| p.topics.push("99".into()),
+        &|p| p.choices.reverse(),
+        &|p| p.plan[0] ^= 1,
+        &|p| p.lock_at = "1999-01-01T00:00:00.000Z".into(),
+        &|p| p.carriers.clear(),
+    ];
+    for c in changes {
+        assert_ne!(with(c)["delegation"], was["delegation"]);
+    }
+    assert_ne!(with(&|p| p.stances.clear())["count"], was["count"]);
+    assert_ne!(with(&|p| p.carriers.clear())["count"], was["count"]);
+    // an instruction left out leaves its label's leaf without a chain, or the published root behind
+    let mut i = honest.clone();
+    let d = i.delegation.as_mut().unwrap();
+    let gone = d.sets.iter().position(|x| x.manifest == honest.manifest).unwrap() as u32;
+    d.parts.retain(|p| p.set != gone);
+    assert!(selection(&i).map_or(true, |d| journal(&d)["delegations"] != was["delegations"]));
+}
+
+#[test]
+fn instructions_go_on_from_proof_to_proof() {
+    let f = file();
+    let mut tried = 0;
+    for hist in &f.histories {
+        for (n, s) in hist.stages.iter().enumerate().filter(|(_, s)| s.stage == 1 && s.standing.is_some()) {
+            let Some(e) =
+                hist.stages[..n].iter().rev().find(|e| e.stage == 1 && e.closed < s.opened && e.parts.as_ref().is_some_and(|p| !p.is_empty()))
+            else {
+                continue;
+            };
+            let before = selection(&hist.input(e, None)).unwrap();
+            let honest = hist.input(s, Some((e.closed, &before)));
+            let was = journal(&selection(&honest).unwrap());
+            assert_eq!(was["from"]["lanes"], journal(&before)["to"]["lanes"]);
+            // left out, the journal says so; changed, it names another state; ignored, there is no proof
+            let mut i = honest.clone();
+            i.lanes = vec![];
+            assert_eq!(journal(&selection(&i).unwrap())["from"]["lanes"], Value::Null);
+            let mut i = honest.clone();
+            let mid = i.lanes.len() / 2;
+            i.lanes[mid] ^= 1;
+            assert!(selection(&i).map_or(true, |d| journal(&d)["from"]["lanes"] != was["from"]["lanes"]));
+            let mut i = honest.clone();
+            i.delegation = None;
+            assert!(refused(&i).contains("doesn't read them"));
+            // one from before that state belongs in the proof that left it
+            let mut i = honest.clone();
+            i.delegation = hist.input(s, None).delegation;
+            assert!(refused(&i).contains("before the starting state"));
+            tried += 1;
+        }
+    }
+    assert!(tried >= 2, "only {tried} stages go on from instructions");
 }

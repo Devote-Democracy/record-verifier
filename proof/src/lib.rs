@@ -12,6 +12,7 @@ pub mod publish;
 pub mod rlog;
 pub mod rules;
 pub mod selection;
+pub mod standing;
 pub mod xof;
 
 use sha2::{Digest, Sha256};

@@ -2,9 +2,11 @@
 #![allow(dead_code)]
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use count_proof::rlog::Entry;
-use count_proof::selection::{Cast, Done, Input, Leaf};
+use count_proof::selection::{Cast, Delegation, Done, Input, Leaf, Standing};
+use count_proof::standing::{Follow, Part, Public, Rule, SignedSet};
 use flate2::read::GzDecoder;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::io::Read;
 
 #[derive(Deserialize)]
@@ -60,12 +62,64 @@ pub struct Stage {
     pub ballots: Vec<Ballot>,
     pub leaves: Vec<Chain>,
     pub padding: Vec<String>,
+    /// The history's parts that a proof of this stage reads, if it reads instructions.
+    pub parts: Option<Vec<usize>>,
+    pub standing: Option<Takes>,
+}
+/// What the record says of a stage that takes instructions, and its delegation tree.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Takes {
+    topics: Vec<String>,
+    choices: Vec<String>,
+    plan_key: String,
+    stance_lock_at: String,
+    stances: BTreeMap<String, String>,
+    carriers: Vec<u64>,
+    pub delegations: Received,
+    leaves: Vec<Chain>,
+    padding: Vec<String>,
+}
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Topics {
+    All(String),
+    These(Vec<String>),
+}
+#[derive(Deserialize)]
+struct Follows {
+    collective: String,
+    topics: Topics,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Ruled {
+    follow: Vec<Follows>,
+    topic_order: Option<Vec<String>>,
+    until: Option<String>,
+}
+#[derive(Deserialize)]
+pub struct Signed {
+    label: String,
+    epoch: u32,
+    dseq: u32,
+    manifest: u64,
+    plan: String,
+    rule: Ruled,
+    set: Vec<String>,
+    key: String,
+    sig: String,
 }
 #[derive(Deserialize)]
 pub struct History {
     pub log: Vec<Row>,
     pub published: Vec<Head>,
     pub stages: Vec<Stage>,
+    #[serde(default)]
+    pub sets: Vec<Signed>,
+    /// When each came, its set, and which part it is.
+    #[serde(default)]
+    pub parts: Vec<(u64, usize, u32)>,
 }
 #[derive(Deserialize)]
 pub struct Padding {
@@ -96,7 +150,52 @@ pub fn file() -> File {
     serde_json::from_str(&json).unwrap()
 }
 
+fn leaves(chains: &[Chain]) -> Vec<Leaf> {
+    chains.iter().map(|x| Leaf { label: x.label.clone(), chain_key: h(&x.chain_key), sealed: b(&x.sealed) }).collect()
+}
+
 impl History {
+    /// The instructions a stage's proof reads from a time on.
+    fn delegation(&self, s: &Stage, since: u64) -> Option<Delegation> {
+        let mut at = BTreeMap::new();
+        let mut d = Delegation::default();
+        for (when, set, part) in s.parts.as_ref()?.iter().map(|i| self.parts[*i]).filter(|p| p.0 >= since) {
+            let set = *at.entry(set).or_insert_with(|| {
+                let x = &self.sets[set];
+                let topics = |t: &Topics| match t {
+                    Topics::All(all) => (all != "all").then(Vec::new),
+                    Topics::These(t) => Some(t.clone()),
+                };
+                let follow = x.rule.follow.iter().map(|f| Follow { collective: f.collective.clone(), topics: topics(&f.topics) }).collect();
+                d.sets.push(SignedSet {
+                    label: x.label.clone(),
+                    epoch: x.epoch,
+                    dseq: x.dseq,
+                    manifest: x.manifest,
+                    plan: h(&x.plan),
+                    rule: Rule { follow, topic_order: x.rule.topic_order.clone(), until: x.rule.until.clone() },
+                    parts: x.set.iter().map(|x| h(x)).collect(),
+                    key: b(&x.key),
+                    sig: b(&x.sig),
+                });
+                d.sets.len() as u32 - 1
+            });
+            d.parts.push(Part { at: when, set, part });
+        }
+        d.stage = s.standing.as_ref().map(|x| Standing {
+            public: Public {
+                topics: x.topics.clone(),
+                choices: x.choices.clone(),
+                plan: h(&x.plan_key),
+                lock_at: x.stance_lock_at.clone(),
+                stances: x.stances.clone(),
+                carriers: x.carriers.clone(),
+            },
+            leaves: leaves(&x.leaves),
+            padding: x.padding.iter().map(|x| h(x)).collect(),
+        });
+        Some(d)
+    }
     pub fn entries(&self, from: u64, to: u64) -> Vec<Entry> {
         let row = |r: &Row| match &r.plain {
             Some(p) => Entry::Committed { at: r.at, plain: b(p), sealed: h(&r.sealed) },
@@ -126,8 +225,10 @@ impl History {
                 .iter()
                 .map(|x| Cast { at: x.at, label: x.label.clone(), epoch: x.epoch, seq: x.seq, digest: h(&x.digest), key: b(&x.key), sig: b(&x.sig) })
                 .collect(),
-            leaves: s.leaves.iter().map(|x| Leaf { label: x.label.clone(), chain_key: h(&x.chain_key), sealed: b(&x.sealed) }).collect(),
+            leaves: leaves(&s.leaves),
             padding: s.padding.iter().map(|x| h(x)).collect(),
+            lanes: from.map_or(vec![], |f| f.1.lanes.clone()),
+            delegation: self.delegation(s, if after == 0 { 0 } else { self.log[after as usize - 1].at }),
         }
     }
 }
