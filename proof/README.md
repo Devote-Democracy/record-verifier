@@ -44,8 +44,9 @@ TurboSHAKE128 has no circuit in the prover and SHA-256 has. What is left is almo
 RISC Zero 3.2.0 proves on NVIDIA cards or on the processor, not on Apple's graphics chips. An Apple M3 Max, on 6 of its cores, took 28
 seconds for 262,144 steps. **An `aggregation` input holds one aggregator's shares**, so it is proved only where those shares may be.
 
-**`selection`**, measured 2026-12-28: about 210,000 steps for a ballot or an instruction, nearly all of it the signature; 50,000 for a label; 470 for a label in an hour the stage
-or the log runs; 16,000 for an hour. So 1,000 labels over two weeks with 500 ballots is about 310 million, a quarter of what `aggregation` takes for the same ballots.
+**`selection`**, measured 2026-12-28: about 210,000 steps for a ballot or an instruction, nearly all of it the signature; 50,000 for a label; 16,000 for an hour the stage
+or the log runs. An hour that can't change a label's account is skipped (`Account::quiet_until`), which leaves about 10 for a label in an hour, measured 2026-12-29; it was 470.
+So 1,000 labels over two weeks with 500 ballots is about 165 million, an eighth of what `aggregation` takes for one side of the same ballots.
 A proof that starts at the log's restatement reads every account there once, which adds about 40,000 for a label with one bill, and 17,000 for each bill more.
 `cargo run --release --example cost_selection <labels> <hours> <ballots> <file> [<bills>]` writes an input to measure, starting at a restatement if `bills` is given. **A `selection` input ties ballots to labels and devices**,
 so it is proved only where A may run.

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Deref, DerefMut};
 
 /// A P-256 SubjectPublicKeyInfo up to its uncompressed point, the only encoding a ballot's half may have (15.9).
 const SPKI: [u8; 26] = [
@@ -112,7 +113,32 @@ struct Label {
     voting: Set,
     /// Its devices as its last tick had them: whether somebody else could have used the key, and which are the person's.
     facts: Option<(bool, Set)>,
+    account: Kept,
+}
+/// An account, and the first tick that may change it. Reaching into it to change anything forgets that, so its next tick is run.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+struct Kept {
     account: Account,
+    #[serde(skip)]
+    quiet_until: i64,
+}
+impl From<Account> for Kept {
+    fn from(account: Account) -> Kept {
+        Kept { account, quiet_until: i64::MIN }
+    }
+}
+impl Deref for Kept {
+    type Target = Account;
+    fn deref(&self) -> &Account {
+        &self.account
+    }
+}
+impl DerefMut for Kept {
+    fn deref_mut(&mut self) -> &mut Account {
+        self.quiet_until = i64::MIN;
+        &mut self.account
+    }
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct State {
@@ -670,8 +696,9 @@ impl Replay<'_> {
                 let e: Restated = parse(json)?;
                 ensure(e.now == self.st.now, "an account restated in another hour")?;
                 ensure(!self.by_name.contains_key(&*e.label), "an account restated twice")?;
-                let mut l = Label { name: e.label.to_string(), names: vec![], voting: Set::default(), facts: None, account: Account::new(NONE) };
-                l.account = e.state.read(&mut l, &mut self.st.bills)?;
+                let mut l =
+                    Label { name: e.label.to_string(), names: vec![], voting: Set::default(), facts: None, account: Account::new(NONE).into() };
+                l.account = e.state.read(&mut l, &mut self.st.bills)?.into();
                 l.facts = e.facts.map(|f| (f.old_key_pc, l.ids(&f.person_devs)));
                 // the devices that voted before this one aren't known, so a bill that some may have voted on can't be proven
                 ensure(l.account.bill(self.bill).is_none_or(|b| b.stage == 1 && b.start > e.now), "the bill opened before the restatement")?;
@@ -709,9 +736,9 @@ impl Replay<'_> {
                 // a label that enrols again starts again; a ballot from its old device is still known for what it is
                 let mut l = match known {
                     Some(i) => self.st.labels[i].clone(),
-                    None => Label { name: name.to_string(), names: vec![], voting: Set::default(), facts: None, account: Account::new(NONE) },
+                    None => Label { name: name.to_string(), names: vec![], voting: Set::default(), facts: None, account: Account::new(NONE).into() },
                 };
-                l.account = Account::new(l.id(&need(e.vd, "device")?));
+                l.account = Account::new(l.id(&need(e.vd, "device")?)).into();
                 for (id, c) in need(e.bills, "bills")? {
                     let id = place(&mut self.st.bills, &id) as Id + 1;
                     let later = pairs(&c.later);
@@ -795,6 +822,9 @@ impl Replay<'_> {
     fn tick(&mut self, now: i64, down: bool) -> Result<()> {
         for i in 0..self.st.labels.len() {
             let l = &mut self.st.labels[i];
+            if !down && now < l.account.quiet_until {
+                continue;
+            }
             let was = l.account.bill(self.bill).map(|b| (b.stage, b.start, b.len, b.ex));
             let (old_key_pc, person_devs) = l.facts.clone().ok_or("the log ticks a label before saying what devices it has")?;
             l.account.sweep(&self.cfg, now, &Env { old_key_pc, person_devs, resolve: None }, down);
@@ -825,6 +855,8 @@ impl Replay<'_> {
             if self.close.is_none() {
                 self.mark(i);
             }
+            let kept = &mut self.st.labels[i].account;
+            kept.quiet_until = kept.account.quiet_until(&self.cfg, now);
         }
         Ok(())
     }
@@ -1285,7 +1317,7 @@ mod tests {
             a.bill = 0;
             (a.st.bills, a.st.labels, a.by_name) = (b.st.bills.clone(), b.st.labels.clone(), b.by_name.clone());
             for l in &mut a.st.labels {
-                (l.account, l.facts) = (Account::new(NONE), Some((false, Set::default())));
+                (l.account, l.facts) = (Account::new(NONE).into(), Some((false, Set::default())));
             }
             for (_, json, k) in said[..*m].iter().filter(|x| x.2 != "restate" && x.2 != "account") {
                 a.apply(k, json).unwrap();
@@ -1297,7 +1329,7 @@ mod tests {
                 x.account.pending.hb.sort_unstable();
                 let mut y = y.clone();
                 y.account.pending.hb.sort_unstable();
-                assert_eq!(x.account, y.account, "{} at entry {m}", x.name);
+                assert_eq!(*x.account, *y.account, "{} at entry {m}", x.name);
                 assert!(y.facts.is_none() || x.facts == y.facts);
                 let y = &y.account;
                 let is = [

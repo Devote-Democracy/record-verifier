@@ -161,13 +161,35 @@ fn stance(bill: Id, stage: usize, f: Id) -> Id {
     }
 }
 
+/// The ticks of a history, and those that `quiet_until` lets a proof leave out.
+#[derive(Default)]
+struct Quiet {
+    until: i64,
+    ticks: usize,
+    skipped: usize,
+}
+/// Runs a tick, and holds `quiet_until` to it: one that isn't down and comes before then changes nothing, whatever the devices.
+fn tick(a: &mut Account, cfg: &Settings, now: i64, env: &Env, down: bool, quiet: &mut Quiet) {
+    let before = (!down && now < quiet.until).then(|| a.clone());
+    a.sweep(cfg, now, env, down);
+    quiet.ticks += 1;
+    if let Some(before) = before {
+        assert_eq!(*a, before, "a tick at {now} that a proof would skip changes something");
+        let mut dropped = a.clone();
+        dropped.drop_closed(now);
+        assert_eq!(dropped, before, "a tick at {now} that a proof would skip drops a bill");
+        quiet.skipped += 1;
+    }
+    quiet.until = a.quiet_until(cfg, now);
+}
+
 #[test]
 fn every_step_of_every_history_leaves_the_references_state() {
     let histories: Value = match std::env::var("RULES_VECTORS") {
         Ok(file) => serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap(),
         Err(_) => serde_json::from_reader(flate2::read::GzDecoder::new(&include_bytes!("../../tests/vectors/rules-v1.json.gz")[..])).unwrap(),
     };
-    let mut steps = 0;
+    let (mut steps, mut ticks, mut skipped) = (0, 0, 0);
     for (n, h) in list(&histories).iter().enumerate() {
         let c: Vec<i64> = list(&h["settings"]).iter().map(int).collect();
         let cfg = Settings {
@@ -190,17 +212,18 @@ fn every_step_of_every_history_leaves_the_references_state() {
         let resolved = yes(&h["resolved"]);
         let env = |pc: bool, devs: Set| Env { old_key_pc: pc, person_devs: devs, resolve: if resolved { Some(&stance) } else { None } };
         let mut a = Account::new(id(&h["vd"]));
+        let mut quiet = Quiet::default();
         for (i, s) in list(&h["steps"]).iter().enumerate() {
             let (now, o) = (int(&s[0]), &s[1]);
             let before = a.clone();
             let ok = match o[0].as_str().unwrap() {
                 "sweep" => {
-                    a.sweep(&cfg, now, &env(yes(&o[1]), set(&o[2])), yes(&o[3]));
+                    tick(&mut a, &cfg, now, &env(yes(&o[1]), set(&o[2])), yes(&o[3]), &mut quiet);
                     true
                 }
                 "quiet" => {
-                    (0..int(&o[1]))
-                        .for_each(|k| a.sweep(&cfg, now + k, &Env { old_key_pc: false, person_devs: Set::default(), resolve: None }, false));
+                    let nobody = Env { old_key_pc: false, person_devs: Set::default(), resolve: None };
+                    (0..int(&o[1])).for_each(|k| tick(&mut a, &cfg, now + k, &nobody, false, &mut quiet));
                     true
                 }
                 "join" => {
@@ -223,6 +246,9 @@ fn every_step_of_every_history_leaves_the_references_state() {
                 "end" => a.end(id(&o[1])),
                 _ => a.step(&cfg, now, &event(o)),
             };
+            if !matches!(o[0].as_str(), Some("sweep" | "quiet")) {
+                quiet.until = i64::MIN;
+            }
             assert_eq!(ok, yes(&s[2]), "history {n} step {i}: {o} at {now}");
             if !ok {
                 assert_eq!(a, before, "history {n} step {i}: a refused {o} changed the state");
@@ -234,6 +260,31 @@ fn every_step_of_every_history_leaves_the_references_state() {
             }
             steps += 1;
         }
+        (ticks, skipped) = (ticks + quiet.ticks, skipped + quiet.skipped);
     }
-    println!("{steps} steps");
+    println!("{steps} steps; {skipped} of {ticks} ticks are ones a proof skips");
+    assert!(skipped * 10 > ticks, "too few quiet ticks to say anything");
+}
+
+/// The histories above don't drop closed bills: a proof does, on the same tick whether or not it skips the quiet ones.
+#[test]
+fn a_closed_bill_goes_on_the_same_tick_when_quiet_ones_are_skipped() {
+    let cfg = Settings::HOURS;
+    let env = Env { old_key_pc: false, person_devs: Set::default(), resolve: None };
+    let mut every = Account::new(12);
+    every.join(4001, Clock { start: 5, len: 200, stage: 1, ..Clock::default() }, vec![0], 0);
+    let (mut skipping, mut until, mut run) = (every.clone(), i64::MIN, 0);
+    for now in 0..1500 {
+        every.sweep(&cfg, now, &env, false);
+        every.drop_closed(now);
+        if now >= until {
+            skipping.sweep(&cfg, now, &env, false);
+            skipping.drop_closed(now);
+            until = skipping.quiet_until(&cfg, now);
+            run += 1;
+        }
+        assert_eq!(every, skipping, "at {now}");
+    }
+    assert!(every.bills.is_empty());
+    assert!(run < 8, "{run} ticks run of 1500");
 }

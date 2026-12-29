@@ -861,6 +861,41 @@ impl Account {
         self.bills.retain(|b| !b.closed(now - KEEP_CLOSED) || held.contains(&b.id));
     }
 
+    /// The first tick after `now` that may change anything here, as long as the registry isn't down in one and nothing else happens to the
+    /// account: `sweep` and `drop_closed` do nothing at the ticks between. Too early costs a step; too late would be a wrong count.
+    pub fn quiet_until(&self, cfg: &Settings, now: i64) -> i64 {
+        let next = now + 1;
+        let counting = self.coerce == 2
+            || self.ct != 0
+            || self.close_q.who != NONE
+            || self.close_due
+            || !self.rem.is_empty()
+            || self.pending != Pending::default()
+            || self.bills.iter().any(|b| b.qkill.who != NONE);
+        if counting {
+            return next;
+        }
+        let mut until = i64::MAX;
+        // what is overdue is due at the next tick; a stage's start and end are single ticks, so a past one is over
+        let mut due = |at: i64| until = until.min(at.max(next));
+        if cfg.age_t > 0 {
+            self.approved.0.iter().map(|&d| self.apt.get(d)).filter(|t| *t >= 0).for_each(|t| due(t + cfg.age_t - 1));
+        }
+        if cfg.hist_t > 0 && self.hrel != NONE {
+            due(self.hr_t - 1);
+        }
+        if cfg.allow_t > 0 && self.rec90 > 0 && self.r9t >= 0 {
+            due(self.r9t + cfg.allow_t - 1);
+        }
+        for b in &self.bills {
+            [b.start - 1, b.end() - 1].into_iter().filter(|at| *at > now).for_each(&mut due);
+            if b.later.is_empty() && !b.more {
+                due(b.end() + KEEP_CLOSED);
+            }
+        }
+        until
+    }
+
     fn land_close(&mut self, cfg: &Settings, now: i64, env: &Env) {
         let late = self.bills.iter().any(|b| b.is_open(now) && b.lt(now) + cfg.wait >= b.len - cfg.tw);
         let due = if self.close_q.who != NONE {
