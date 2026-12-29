@@ -9,7 +9,7 @@
  *                          (--label-secret-file <file> | --chain-key-file <file>) [--device-epoch <n>]
  *   record-verify tally    --base <url> --key <verifier key> --manifest <leaf index>
  *   record-verify anchors  --base <url> --key <verifier key>
- *   record-verify receipts --base <url> --key <verifier key> --prover <path to count_prover> [--manifest <leaf index>]
+ *   record-verify receipts --base <url> --key <verifier key> --prover <path to count_prover> [--manifest <leaf index>] [--witness <witness key>]
  *
  * recount is for reveal-and-count-v1 stages. A bound-record-v1 stage publishes nothing per ballot:
  * received checks its rules (and with --audit fetches every shard and checks it against the root),
@@ -21,6 +21,9 @@
  *
  * anchors checks that the log's checkpoints are fixed in Bitcoin and Ethereum, and since when (section 7). It asks public explorers and nodes.
  *
+ * A stage that takes collectives' choices (standing-v1) counts those a witness had seen by its lock: receipts then needs --witness, the
+ * published key of the witness you trust.
+ *
  * --base is where the log's tiles are served (the record's public bucket or a mirror).
  * --key is the log's published verifier key (name+keyid+base64).
  */
@@ -29,14 +32,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { anchorChecker, auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkDraws, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, publicChains, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
+import { anchorChecker, auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkDraws, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseCosignatureKey, parseVerifierKey, publicChains, recountStage, shardOf, tablePlanOf, usesBoundRecord, witnessedTimes } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     base: { type: 'string' }, key: { type: 'string' }, manifest: { type: 'string' }, origin: { type: 'string' }, audit: { type: 'boolean' },
-    record: { type: 'string' }, 'label-secret-file': { type: 'string' }, 'chain-key-file': { type: 'string' }, 'device-epoch': { type: 'string' }, prover: { type: 'string' },
+    record: { type: 'string' }, 'label-secret-file': { type: 'string' }, 'chain-key-file': { type: 'string' }, 'device-epoch': { type: 'string' }, prover: { type: 'string' }, witness: { type: 'string' },
   },
 })
 const command = positionals[0]
@@ -86,6 +89,7 @@ if (command === 'log') {
   try {
     results = await checkReceipts(log.entries, {
       anchoredAt: anchors.anchoredAt,
+      ...(values.witness ? { witnessedAt: witnessedTimes({ fetcher, logKey, origin: log.checkpoint.origin, witness: await parseCosignatureKey(values.witness), leafHashes: log.leafHashes }) } : {}),
       ...(values.manifest ? { manifests: [manifestIndex()] } : {}),
       async fetch(uri) {
         if (!/^https:\/\//.test(uri)) return fetcher(uri)

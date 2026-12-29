@@ -23,12 +23,12 @@ export {
   FOLLOWS_SCHEME, FOLLOWS_FLOOR, FOLLOWS_SIGMA, followsBody, latestFollows,
   selectDelegation, deriveDelegChainKey, delegSlot, delegStart, partsDigest, delegHead, buildDelegLeaf, buildDelegTree, delegShardPath,
   checkDelegationRecord,
-  type StanceKey, type CollectiveBody, type StanceBody, type FollowsBody, type Witnessed, type DelegStage, type FollowEntry, type Rule, type SelectionStage,
+  type StanceKey, type CollectiveBody, type StanceBody, type FollowsBody, type Witnessed, type DelegStage, type StanceStage, type FollowEntry, type Rule, type SelectionStage,
   type PartRef, type DelegLink, type ReceivedInstruction, type DelegationRecord, type DelegationCheck,
 } from './deleg.ts'
 export { BALLOT_CHAIN, DELEG_CHAIN, type ChainNames } from './bound.ts'
 
-export { readLog, readLogFrom, compareCopy, LogRewritten, httpFetcher, parseEntryBundle, buildEntryBundle, entryBundlePath, tileIndexPath, TILE_WIDTH, type Fetcher, type LogSnapshot, type LogSource, type SourcedLog, type CopyComparison } from './tiles.ts'
+export { readLog, readLogFrom, compareCopy, LogRewritten, httpFetcher, NotThere, parseEntryBundle, buildEntryBundle, entryBundlePath, tileIndexPath, TILE_WIDTH, type Fetcher, type LogSnapshot, type LogSource, type SourcedLog, type CopyComparison } from './tiles.ts'
 
 export const LOG_ORIGIN = 'record.devotedemocracy.com/log/v1'
 
@@ -61,6 +61,7 @@ export {
   PROOF_DRAW_SCHEME, PROOF_DAYS, DRAW_DAYS, usesProofDraw, checkProofField, drawBeacon, drawScore, drawSize, drawnFrom, drawPool, leastDraw, buildDrawResult, checkDrawResult, receiptsOf,
   hasAllReceipts, checkDraws, type ProofRule, type DrawBody, type DrawResultBody, type ProofBody, type Pooled, type StageProof, type DrawChecks,
 } from './draw.ts'
+export { witnessedTimes } from './witnessed.ts'
 export { anchorChecker, publicChains, otsBlocks, readBitcoinHeader, type AnchorBody, type AnchorCheck, type AnchoredLog, type PublicChains } from './anchors.ts'
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, DEFAULT_ETH_RPC, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
 export { BOUND_SCHEMES, BOUND_SCHEMES_SHA256, DELEG_SCHEMES, DELEG_SCHEMES_SHA256, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type ReleaseKeys, type StageRoles } from './manifest_bound.ts'

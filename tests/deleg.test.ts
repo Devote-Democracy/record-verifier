@@ -7,7 +7,7 @@ import { dummyLeaf, type ChainShard } from '../src/bound.ts'
 import {
   buildDelegLeaf, buildDelegTree, checkDelegationManifest, checkDelegationRecord, checkRule, collectivePayload, countingStances, delegShardPath,
   delegSlot, deriveDelegChainKey, keyIdOf, partSigPayload, planKey, ruleDigest, sameBillTopics, selectDelegation, stanceInForce, stanceLockAt,
-  stancePayload, type CollectiveBody, type DelegStage, type DelegationRecord, type ReceivedInstruction, type Rule, type StanceBody, type Witnessed,
+  stancePayload, type CollectiveBody, type StanceStage, type DelegationRecord, type ReceivedInstruction, type Rule, type StanceBody, type Witnessed,
 } from '../src/deleg.ts'
 import { shardOf } from '../src/bound.ts'
 import { recordShares, type TablePlan } from '../src/tally.ts'
@@ -64,15 +64,16 @@ test('stances count only signed, admitted, active and witnessed by the lock; car
     body.sig = await admin.sign(stancePayload(body))
     return { index, witnessedAt, body }
   }
-  const stages: DelegStage[] = [
-    { index: 10, billKey: 'b', choices: plan.choices, stanceLockAt: '2027-01-07T12:00:00.000Z' },
-    { index: 20, billKey: 'b', choices: plan.choices, stanceLockAt: '2027-02-07T12:00:00.000Z' },
-    { index: 30, billKey: 'b', choices: plan.choices, stanceLockAt: '2027-03-07T12:00:00.000Z' },
+  const collectiveKeys = [{ keyId: admission.keyId, publicKey: admission.publicKey }]
+  const stages: StanceStage[] = [
+    { index: 10, billKey: 'b', choices: plan.choices, stanceLockAt: '2027-01-07T12:00:00.000Z', collectiveKeys },
+    { index: 20, billKey: 'b', choices: plan.choices, stanceLockAt: '2027-02-07T12:00:00.000Z', collectiveKeys },
+    { index: 30, billKey: 'b', choices: plan.choices, stanceLockAt: '2027-03-07T12:00:00.000Z', collectiveKeys },
   ]
   const forged = await stance(13, 10, 'no', '2027-01-03T00:00:00Z')
   forged.body.choice = 'abstain'
   const { counting, invalid } = await countingStances({
-    admissionKeys: [{ keyId: admission.keyId, publicKey: admission.publicKey }], stages,
+    stages,
     collectives: [await reg(1, 'active', '2027-01-01T00:00:00Z')],
     stances: [
       await stance(11, 10, 'aye', '2027-01-03T00:00:00Z'),
@@ -84,16 +85,28 @@ test('stances count only signed, admitted, active and witnessed by the lock; car
   assert.deepEqual(invalid.map((x) => x.index), [12, 13])
   assert.equal(stanceInForce(counting, stages, 'greens', 20), 'aye', 'stance carry to the next stage')
   const noCarry = await countingStances({
-    admissionKeys: [{ keyId: admission.keyId, publicKey: admission.publicKey }], stages,
+    stages,
     collectives: [await reg(1, 'active', '2027-01-01T00:00:00Z')], stances: [await stance(11, 10, 'aye', '2027-01-03T00:00:00Z', false)],
   })
   assert.equal(stanceInForce(noCarry.counting, stages, 'greens', 20), null, 'carry: false stops it')
   const closed = await countingStances({
-    admissionKeys: [{ keyId: admission.keyId, publicKey: admission.publicKey }], stages,
+    stages,
     collectives: [await reg(1, 'active', '2027-01-01T00:00:00Z'), await reg(2, 'closed', '2027-02-01T00:00:00Z')],
     stances: [await stance(21, 20, 'no', '2027-02-02T00:00:00Z')],
   })
   assert.equal(closed.counting.get(20), undefined, 'a closed collective signs nothing that counts')
+
+  // the key was retired before the second stage: who it admitted counts where it is listed, and nowhere else
+  const next = await ed25519()
+  for (const keyId of ['adm-2', admission.keyId]) { // a new key under the old one's name is a new key too
+    const retired = await countingStances({
+      stages: stages.map((s) => (s.index === 20 ? { ...s, collectiveKeys: [{ keyId, publicKey: next.publicKey }] } : s)),
+      collectives: [await reg(1, 'active', '2027-01-01T00:00:00Z')],
+      stances: [await stance(11, 10, 'aye', '2027-01-03T00:00:00Z', false), await stance(21, 20, 'no', '2027-02-02T00:00:00Z', false), await stance(31, 30, 'aye', '2027-03-02T00:00:00Z', false)],
+    })
+    assert.deepEqual([10, 20, 30].map((s) => retired.counting.get(s)?.get('greens')?.choice), ['aye', undefined, 'aye'])
+    assert.deepEqual(retired.invalid.map((x) => [x.index, x.why]), [[21, 'the collective is not registered and active']])
+  }
 })
 
 test('rules: shape, digest, and the part signature differs from a ballot signature', async () => {

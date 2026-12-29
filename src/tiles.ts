@@ -45,12 +45,15 @@ export function parseEntryBundle(bytes: Uint8Array): Uint8Array[] {
 
 export type Fetcher = (path: string) => Promise<Uint8Array>
 
+/** The server answered, and has no such file. */
+export class NotThere extends Error {}
+
 /** A fetcher for a base URL (for example the log's own files, or a copy of them). A file that takes longer than `timeoutMs` fails. */
 export function httpFetcher(baseUrl: string, timeoutMs = 30_000): Fetcher {
   const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
   return async (path) => {
     const res = await fetch(base + path, { signal: AbortSignal.timeout(timeoutMs) })
-    if (!res.ok) throw new Error(`GET ${path}: ${res.status}`)
+    if (!res.ok) throw new (res.status === 404 ? NotThere : Error)(`GET ${path}: ${res.status}`)
     return new Uint8Array(await res.arrayBuffer())
   }
 }

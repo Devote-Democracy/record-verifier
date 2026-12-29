@@ -22,8 +22,8 @@ export type ReceiptChecks = {
   open(statement: TallyReceipt['role'], file: Uint8Array): Promise<{ journal: Uint8Array; imageId: string }>
   /** Only these stages' `aggregation` and `publish` receipts; all of them by default. */
   manifests?: number[]
-  /** For `standing-v1` stages: the publisher's admission keys (section 11) and when an entry was first witnessed (17.2). */
-  delegation?: { admissionKeys: { keyId: string; publicKey: string }[]; witnessedAt(index: number): Promise<string | null> }
+  /** For `standing-v1` stages: when an entry was first witnessed (17.2; `witnessedTimes`). */
+  witnessedAt?(index: number): Promise<string | null>
   /** A stage's beacon. By default from its `cutoff` entry, checked (section 16). */
   beacon?(manifest: number): Promise<string>
   /** For `proof-draw-v1` stages: when an entry was first fixed in a public chain (`checkDraws`), and the time to judge by. */
@@ -69,16 +69,16 @@ export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): P
   let counting: Awaited<ReturnType<typeof countingStances>>['counting'] | undefined
   const standingFacts = async (s: Stage, received: Received): Promise<SelectionFacts['standing']> => {
     if (!s.standing) return undefined
-    if (!o.delegation) throw new Error('it takes standing instructions: checking it needs the admission keys and the witnessed times')
+    if (!o.witnessedAt) throw new Error('it takes standing instructions: checking it needs the times entries were witnessed')
     if (!received.delegations) throw new Error('its received entry has no delegations')
     const of = standing.map((x) => ({
-      index: x.index, billKey: x.bill, choices: x.body.choices as string[], stanceLockAt: x.body.stanceLockAt as string,
+      index: x.index, billKey: x.bill, choices: x.body.choices as string[], stanceLockAt: x.body.stanceLockAt as string, collectiveKeys: x.body.collectiveKeys as { keyId: string; publicKey: string }[],
       topics: x.body.topics as string[], planKey: x.body.planKey as string, closesAt: x.body.closesAt as string,
     }))
     if (!counting) {
       const seen = async <B>(type: string) => Promise.all(entries.filter((e) => e.envelope.type === type)
-        .map(async (e): Promise<Witnessed<B>> => ({ index: e.index, witnessedAt: await o.delegation!.witnessedAt(e.index), body: e.envelope.body as B })))
-      counting = (await countingStances({ collectives: await seen<CollectiveBody>('collective'), stances: await seen<StanceBody>('stance'), stages: of, admissionKeys: o.delegation.admissionKeys })).counting
+        .map(async (e): Promise<Witnessed<B>> => ({ index: e.index, witnessedAt: await o.witnessedAt!(e.index), body: e.envelope.body as B })))
+      counting = (await countingStances({ collectives: await seen<CollectiveBody>('collective'), stances: await seen<StanceBody>('stance'), stages: of })).counting
     }
     return { delegations: received.delegations, facts: delegationFacts(s.index, of, counting) }
   }

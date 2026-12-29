@@ -54,7 +54,7 @@ npx record-verify received --base <tiles URL> --key <log verifier key> --manifes
 npx record-verify check    --base <tiles URL> --key <log verifier key> --manifest <leaf index> --record <file> --label-secret-file <file>
 npx record-verify tally    --base <tiles URL> --key <log verifier key> --manifest <leaf index>
 npx record-verify anchors  --base <tiles URL> --key <log verifier key>
-npx record-verify receipts --base <tiles URL> --key <log verifier key> --prover <path to count_prover>
+npx record-verify receipts --base <tiles URL> --key <log verifier key> --prover <path to count_prover> [--witness <witness key>]
 ```
 
 `log` downloads every entry, checks each is canonical and valid and that they hash to the signed

@@ -18,7 +18,7 @@ const checks = (r: Rec): ReceiptChecks => ({
     return { journal: file, imageId: ID }
   },
   beacon: async (m) => r.beacons[m]!,
-  delegation: { admissionKeys: r.admissionKeys, witnessedAt: async (i) => r.witnessed[i] ?? null },
+  witnessedAt: async (i) => r.witnessed[i] ?? null,
 })
 const tally = (r: Rec, m: number) => r.entries.find((e) => e.envelope.type === 'tally' && e.envelope.body.manifest === m)!.envelope.body as TallyBody
 const prepared = (name: string) => { const r = named(name); for (const e of r.entries) if (e.envelope.type === 'tally' || e.envelope.type === 'proof') for (const x of e.envelope.body.receipts) x.imageId = ID; return r }
@@ -129,10 +129,11 @@ test('an instruction may come from another bill\'s delegation stage, but not fro
 
 test('standing instructions: the stances and when they were witnessed decide, so both are needed', async () => {
   const r = prepared('delegation')
-  const { delegation: _, ...without } = checks(r)
-  assert.match((await checkReceipts(r.entries, without))[0]!.problems.join(), /needs the admission keys/)
-  assert.match((await said(r, { delegation: { ...checks(r).delegation!, witnessedAt: async () => null } }))[3]!, /its delegation is not the record's/)
-  assert.match((await said(r, { delegation: { ...checks(r).delegation!, admissionKeys: [] } }))[3]!, /its delegation is not the record's/)
+  const { witnessedAt: _, ...without } = checks(r)
+  assert.match((await checkReceipts(r.entries, without))[0]!.problems.join(), /needs the times entries were witnessed/)
+  assert.match((await said(r, { witnessedAt: async () => null }))[3]!, /its delegation is not the record's/)
+  for (const e of r.entries) if (e.envelope.type === 'manifest') e.envelope.body.collectiveKeys = [{ keyId: 'adm-2', publicKey: 'A'.repeat(43) }]
+  assert.match((await said(r))[3]!, /its delegation is not the record's/, 'a collective its keys don\'t admit')
 })
 
 /** The record as `proof-draw-v1` stages would leave it: results first, and their receipts in entries of their own. */

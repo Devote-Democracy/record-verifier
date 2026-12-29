@@ -1,6 +1,6 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 24**, 2026-12-28. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 26**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
@@ -1203,7 +1203,8 @@ A stage under `standing-v1` declares `schemes` `{ "record": "bound-record-v2", "
   recompute is invalid.
 - `collectiveKeys`: the publisher's Ed25519 keys that admit collectives (17.2), 1 to 4 of `{ "keyId", "publicKey" }`
   (raw, base64url), as section 11 publishes its admission keys. A `collective` entry counts for this stage only if one of
-  the stage's `collectiveKeys` admitted it.
+  the stage's `collectiveKeys` admitted it, whatever other stages list: a key left out of a stage's admits nobody there. (Stance
+  carry, 17.2, takes what counted on the earlier stage, under that stage's keys.)
 
 ### 17.2 Collectives and stances (`stance-v1`)
 
@@ -1696,6 +1697,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 26 (2026-12-29):** how a reader checks an anchor and what time it shows (7); a collective counts for a stage only by that stage's own
+  `collectiveKeys`, said outright (17.1). No entry's form changes.
 - **Draft 25 (2026-12-29):** proofs by draw (section 22): scheme `proof-draw-v1`, the manifest's `proof`, and the entries `draw`, `drawResult` and `proof`. An `aggregation` receipt
   may cover `totals` alone (22.4), for stages under that scheme. Stages without it are unchanged. No stage has published a receipt.
 - **Draft 24 (2026-12-28):** what a proof's receipt file is, where its `uri` points, and how to check one (15.7). No entry changes.

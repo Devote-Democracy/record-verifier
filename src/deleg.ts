@@ -104,30 +104,38 @@ export async function verifyP256(spki: Uint8Array, sig: Uint8Array, message: Uin
 
 /** A stage as the stance rules see it: its leaf index, bill, choices and lock, in log order. */
 export type DelegStage = { index: number; billKey: string; choices: string[]; stanceLockAt: string }
+/** And the keys that may admit a collective for it (its manifest's `collectiveKeys`, 17.1). */
+export type StanceStage = DelegStage & { collectiveKeys: { keyId: string; publicKey: string }[] }
 
 /**
  * The counting stances (17.2): for each (stage, collective), the latest valid stance entry in log order that a witnessed
  * checkpoint at or before the stage's L includes, signed by a key of the collective's latest `collective` entry before it,
- * while active, and admitted by `admissionKeys`. Returns stage index -> collective -> its stance, and the invalid entries.
+ * while active, and admitted by one of that stage's own `collectiveKeys`: a key a stage doesn't list admits nobody there, whatever other
+ * stages list. Returns stage index -> collective -> its stance, and the invalid entries.
  */
 export async function countingStances(input: {
-  /** The publisher's admission keys (section 11): Ed25519, `publicKey` raw and base64url. */
-  collectives: Witnessed<CollectiveBody>[]; stances: Witnessed<StanceBody>[]; stages: DelegStage[]; admissionKeys: { keyId: string; publicKey: string }[]
+  collectives: Witnessed<CollectiveBody>[]; stances: Witnessed<StanceBody>[]; stages: StanceStage[]
 }): Promise<{ counting: Map<number, Map<string, { choice: string; carry: boolean; index: number }>>; invalid: { index: number; why: string }[] }> {
   const invalid: { index: number; why: string }[] = []
-  const admitted: Witnessed<CollectiveBody>[] = []
+  const pair = (k: { keyId: string; publicKey: string }) => `${k.keyId} ${k.publicKey}`
+  const keys = new Map(input.stages.flatMap((s) => s.collectiveKeys.map((k) => [pair(k), k] as const)))
+  // each sound collective entry, with the keys that admit it
+  const entries: { c: Witnessed<CollectiveBody>; by: Set<string> }[] = []
   for (const c of input.collectives) {
-    const k = input.admissionKeys.find((x) => x.keyId === c.body.admission?.keyId)
     const okShape = ID.test(c.body.collective) && (c.body.status === 'active' || c.body.status === 'closed')
       && Array.isArray(c.body.keys) && c.body.keys.length >= 1 && c.body.keys.length <= 8
     if (!okShape) { invalid.push({ index: c.index, why: 'malformed collective entry' }); continue }
-    if (!k || !(await ed25519Verify(fromBase64Url(k.publicKey), fromBase64Url(c.body.admission.sig), collectivePayload(c.body)).catch(() => false))) {
+    const by = new Set<string>()
+    for (const [name, k] of keys) {
+      if (k.keyId === c.body.admission?.keyId && await ed25519Verify(fromBase64Url(k.publicKey), fromBase64Url(c.body.admission.sig), collectivePayload(c.body)).catch(() => false)) by.add(name)
+    }
+    if (!by.size) {
       invalid.push({ index: c.index, why: 'the admission signature does not verify' }); continue
     }
     if (!(await Promise.all(c.body.keys.map(async (x) => x.keyId === (await keyIdOf(fromBase64Url(x.spki)))))).every(Boolean)) {
       invalid.push({ index: c.index, why: 'a stance key id is not the hash of its key' }); continue
     }
-    admitted.push(c)
+    entries.push({ c, by })
   }
   const stages = new Map(input.stages.map((s) => [s.index, s]))
   const counting = new Map<number, Map<string, { choice: string; carry: boolean; index: number }>>()
@@ -139,6 +147,7 @@ export async function countingStances(input: {
     if (!stage.choices.includes(b.choice)) { bad("the choice is not one of the stage's choices"); continue }
     if (typeof b.carry !== 'boolean') { bad('carry must be true or false'); continue }
     if (!s.witnessedAt || Date.parse(s.witnessedAt) > Date.parse(stage.stanceLockAt)) { bad("no witnessed checkpoint at or before the stage's stance lock includes it"); continue }
+    const admitted = entries.filter((e) => stage.collectiveKeys.some((k) => e.by.has(pair(k)))).map((e) => e.c)
     const reg = admitted.filter((c) => c.index < s.index && c.body.collective === b.collective).at(-1)
     if (!reg || reg.body.status !== 'active') { bad('the collective is not registered and active'); continue }
     const key = reg.body.keys.find((k) => k.keyId === b.keyId)
