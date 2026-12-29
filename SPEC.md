@@ -1115,6 +1115,8 @@ X-Wing key, and `hash = SHA-256("devote/vote-registry/log/v1" || 0x00 || JCS({ a
   the hashed bytes say that it is one.
 - The salt keeps a commitment from confirming a guess at the entry. The padding keeps an entry's length from telling its kind.
 - One entry an hour covers every account. It names an account's devices only when they changed since the hour before.
+- A stage closes by that hour whether or not anyone is enrolled: with nobody enrolled its clock runs by the same rules, `leafCount` is 0, and its
+  `selection` proves that nobody could vote.
 
 Logs written before this form have entries hashed as ciphertext (first byte `0x02`). They stay readable to A, and a proof can't cover
 them.
@@ -1722,6 +1724,10 @@ Self-declared dimensions (ethnicity and others) are sent only with the voter's e
 ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, so every stage builds them from one definition.
 
 ## Changelog
+
+- **Draft 30 (2026-12-29):** a stage that closes while nobody is enrolled has a result and a proof like any other (15.14); before, the replay never saw it
+  close. No entry's form and no journal's form changes. The `selection` program does, and so does the hash of the accounts it goes on from; no stage has published a
+  receipt.
 
 - **Draft 29 (2026-12-29):** the registry's log may be restated after the first `standing-v1` stage opened, as long as nobody has given an instruction: a checker takes a
   proof that starts there and says whose word that is (15.12, 15.14). No entry's form and no journal changes, and no stage has published a receipt.

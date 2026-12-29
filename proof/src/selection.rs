@@ -150,6 +150,8 @@ struct State {
     now: i64,
     bills: Vec<String>,
     labels: Vec<Label>,
+    /// An account nobody has, in every bill the log opened: how a stage closes while no label is enrolled.
+    clock: Account,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Carried {
@@ -773,15 +775,19 @@ impl Replay<'_> {
             "stage" => {
                 let id = place(&mut self.st.bills, &need(e.bill, "bill")?) as Id + 1;
                 let (start, len) = (need(e.start, "start")?, need(e.len, "length")?);
+                let clock = || Clock { start, len, stage: 1, later: pairs(&e.later), more: e.more, ..Clock::default() };
+                self.st.clock.join(id, clock(), vec![], now);
                 for l in &mut self.st.labels {
-                    let clock = Clock { start, len, stage: 1, later: pairs(&e.later), more: e.more, ..Clock::default() };
-                    l.account.join(id, clock, vec![], now);
+                    l.account.join(id, clock(), vec![], now);
                 }
                 self.mark_all(id);
             }
             "announce" => {
                 let id = place(&mut self.st.bills, &need(e.bill, "bill")?) as Id + 1;
                 let (gap, len) = (need(e.gap, "gap")?, need(e.len, "length")?);
+                // a bill from before the restatement the proof starts at isn't on the clock
+                let known = self.st.clock.bill(id).is_some();
+                ensure(!known || self.st.clock.announce(id, gap, len, now, e.more), "the log announces a stage its bill can't take")?;
                 for l in &mut self.st.labels {
                     ensure(l.account.announce(id, gap, len, now, e.more), "the log announces a stage its bill can't take")?;
                 }
@@ -789,6 +795,8 @@ impl Replay<'_> {
             }
             "end" => {
                 let id = place(&mut self.st.bills, &need(e.bill, "bill")?) as Id + 1;
+                let known = self.st.clock.bill(id).is_some();
+                ensure(!known || self.st.clock.end(id), "the log ends a bill that can't end")?;
                 for l in &mut self.st.labels {
                     ensure(l.account.end(id), "the log ends a bill that can't end")?;
                 }
@@ -819,7 +827,25 @@ impl Replay<'_> {
         }
     }
 
+    /// The clock's tick. Its stage closing counts only while nobody is enrolled; otherwise the labels' own do.
+    fn tick_clock(&mut self, now: i64, down: bool) {
+        let clock = &mut self.st.clock;
+        let was = clock.bill(self.bill).map(|b| (b.stage, b.start, b.len, b.ex));
+        clock.sweep(&self.cfg, now, &Env { old_key_pc: false, person_devs: Set::default(), resolve: None }, down);
+        clock.drop_closed(now);
+        for b in &mut clock.bills {
+            let Some(outcome) = b.res.pop() else { continue };
+            b.res.clear();
+            if b.id == self.bill && self.st.labels.is_empty() && self.close.is_none() {
+                let (stage, start, len, held) = was.expect("a bill that closed was there");
+                let flooded = matches!(outcome, Outcome::NoResult);
+                self.close = Some(Close { stage, start, len, held, flooded, eligible: 0, counted: vec![], followed: vec![] });
+            }
+        }
+    }
+
     fn tick(&mut self, now: i64, down: bool) -> Result<()> {
+        self.tick_clock(now, down);
         for i in 0..self.st.labels.len() {
             let l = &mut self.st.labels[i];
             if !down && now < l.account.quiet_until {
@@ -957,8 +983,10 @@ impl Replay<'_> {
             l.compact();
             l.account.each_bill(&mut |x| _ = used.insert(*x));
         }
+        st.clock.each_bill(&mut |x| _ = used.insert(*x));
         let to: BTreeMap<Id, Id> = used.iter().zip(1..).map(|(x, i)| (*x, i)).collect();
         st.labels.iter_mut().for_each(|l| l.account.each_bill(&mut |x| *x = to[x]));
+        st.clock.each_bill(&mut |x| *x = to[x]);
         st.bills = used.iter().map(|x| core::mem::take(&mut st.bills[*x as usize - 1])).collect();
         let bytes = |x: postcard::Result<Vec<u8>>| x.expect("a state always serialises");
         (
@@ -1111,7 +1139,7 @@ fn signed(key: &[u8], sig: &[u8], said: &[u8], or: &str) -> Result<()> {
 fn start(input: &Input) -> Result<Replay<'_>> {
     let read = "the starting state doesn't parse";
     let mut st: State = if input.accounts.is_empty() {
-        State { salt: input.salt, chain: Chain::GENESIS, published: [0; 32], now: 0, bills: vec![], labels: vec![] }
+        State { salt: input.salt, chain: Chain::GENESIS, published: [0; 32], now: 0, bills: vec![], labels: vec![], clock: Account::new(NONE) }
     } else {
         postcard::from_bytes(&input.accounts).map_err(|_| read)?
     };
