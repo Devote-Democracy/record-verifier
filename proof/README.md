@@ -2,7 +2,8 @@
 
 What each proof of a stage's count states (SPEC.md 15.12), in Rust, so a prover can run it and anyone can rebuild it.
 
-- `src/aggregation.rs`: one aggregator's half: it checked every selected ballot, and summed exactly the valid ones.
+- `src/aggregation.rs`: one aggregator's half: it checked every selected ballot, and summed exactly the valid ones. For every table, or for the totals alone
+  (SPEC.md 22.4).
 - `src/selection.rs`: which ballots count, from the registry's log. `tests/selection.rs` holds it to made-up registries that the selection service's own code
   replayed (`../tests/vectors/selection-v1.json.gz`; set `SELECTION_VECTORS` to try others).
 - `src/standing.rs`: standing instructions, as `selection` reads them (SPEC.md section 17).
@@ -39,6 +40,8 @@ Steps per ballot in `aggregation`, measured 2026-12-28 for a plan of 2,076 cells
 | `prio3-bound-v1`, with `src/prio3.rs` | 4.4 million | 6.2 million |
 | `prio3-bound-sha256-v1`, with `src/prio3.rs` | 2.5 million | 2.9 million |
 
+For the totals alone, under SHA-256, measured 2026-12-29 with 200 ballots of the same plan: 106,000 for A and 114,000 for B, about a 24th.
+
 TurboSHAKE128 has no circuit in the prover and SHA-256 has. What is left is almost all multiplications in the field, three per cell.
 
 RISC Zero 3.2.0 proves on NVIDIA cards or on the processor, not on Apple's graphics chips. An Apple M3 Max, on 6 of its cores, took 28
@@ -51,5 +54,5 @@ A proof that starts at the log's restatement reads every account there once, whi
 `cargo run --release --example cost_selection <labels> <hours> <ballots> <file> [<bills>]` writes an input to measure, starting at a restatement if `bills` is given. **A `selection` input ties ballots to labels and devices**,
 so it is proved only where A may run.
 
-To measure a plan: `cargo run --release --example cost <plan.json> <tally scheme> <ballots> <dir>` writes both inputs, and
+To measure a plan: `cargo run --release --example cost <plan.json> <tally scheme> <ballots> <dir>` writes both sides' inputs (`-totals`: for the totals alone), and
 `cargo run --release -- steps aggregation <dir>/a-<ballots>.bin` in `zkvm/` counts their steps.

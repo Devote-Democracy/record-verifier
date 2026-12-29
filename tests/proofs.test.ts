@@ -7,9 +7,9 @@ import { ballotDigest } from '../src/bound.ts'
 import { concat, toHex } from '../src/bytes.ts'
 import { canonicalize } from '../src/canonical.ts'
 import { add, decodeVec, encodeVec, ENCODED_SIZE } from '../src/prio3/field.ts'
-import { expectedJournals, journalBytes, resultHash } from '../src/proofs.ts'
+import { expectedJournals, journalBytes, leftHash, resultHash } from '../src/proofs.ts'
 import {
-  aggShareHash, checkHalf, finishRole, publishTally, shardBallot, shareHash, tableCtx, tableVdaf, cselHash, verifierList,
+  aggShareHash, checkHalf, finishRole, publishTally, shardBallot, shareHash, tableCtx, tableVdaf, cselHash, partTables, verifierList,
   type DisclosureParams, type HalfTable, type Selected, type TablePlan, type TallyBody, type TallyScheme,
 } from '../src/tally.ts'
 
@@ -83,7 +83,9 @@ async function stage() {
   const stages = (s: number) => ({ beacon: BEACON[s]!, tally: TALLY[s]! })
   const A = await verifierList(plan, 'a', await sel('a'), stages), B = await verifierList(plan, 'b', await sel('b'), stages)
   const fa = finishRole(plan, 'a', A, B.list), fb = finishRole(plan, 'b', B, A.list)
-  assert.deepEqual(fa.valid, fb.valid)
+  assert.deepEqual([fa.valid, fa.left], [fb.valid, fb.left])
+  // of the bad ones, only the second vote passes in the totals: both aggregators name it, and the table it fails in
+  assert.deepEqual(fa.left, [[A.order.findIndex((x) => x.ballot === bad.twice.ballot), 'area']])
   const valid = fa.valid.filter(Boolean).length, invalid = all.length - valid
   assert.deepEqual([valid, invalid], [good.length, 6])
   const hashes = async (r: 'a' | 'b', agg: typeof fa.agg) => Object.fromEntries(await Promise.all(plan.tables.map(async ({ id }) => [id, await aggShareHash(plan, r, id, agg[id]!)] as const)))
@@ -105,20 +107,26 @@ async function vectors() {
   const wire = (h: Half) => Object.fromEntries(Object.entries(h).map(([t, x]) => [t, { nonce: toHex(x.nonce), publicShare: toHex(x.publicShare), inputShare: toHex(x.inputShare) }]))
   const enc = (agg: typeof s.fa.agg) => Object.fromEntries(plan.tables.map(({ id }) => [id, toHex(tableVdaf(plan, id).encodeAggShare(agg[id]!))]))
   const publish = []
-  let aggregation
+  let aggregation, part
   for (const p of DISCLOSURES) {
     const result = publishTally(plan, p, s, s.fa.agg, s.fb.agg)
     const body: TallyBody = { ...result, manifest: M, scheme: plan.tally, beacon: toHex(BEACON[M]!), commitments: s.commitments, receipts: [] }
     const j = await expectedJournals(plan, p, body, STAGES, { a: 0, b: 1 })
     publish.push({ disclosure: p, result: canonicalize(result), journal: new TextDecoder().decode(journalBytes(j.publish)) })
     aggregation = { a: new TextDecoder().decode(journalBytes(j.a)), b: new TextDecoder().decode(journalBytes(j.b)) }
+    const few = await expectedJournals(plan, p, body, STAGES, { a: 0, b: 1 }, await leftHash(s.fa.left))
+    assert.deepEqual(few.publish, j.publish) // it is of every table either way
+    part = {
+      left: s.fa.left, give: { a: partTables(plan, s.A, s.fa.left), b: partTables(plan, s.B, s.fb.left) },
+      a: new TextDecoder().decode(journalBytes(few.a)), b: new TextDecoder().decode(journalBytes(few.b)),
+    }
   }
   return {
     note: 'The count\'s proof statements (SPEC.md 15.12). Written by tests/proofs.test.ts (WRITE_VECTORS=1); read by proof/ in Rust.',
     manifest: M, plan: canonicalize(bodyOf(plan)), stages: STAGES,
     ballots: s.all.map((c) => ({ stage: c.stage, ballot: c.ballot, commitments: canonicalize(c.commitments), a: wire(c.a), b: c === s.lost ? null : wire(c.b) })),
     lists: { a: toHex(s.A.list), b: toHex(s.B.list) }, valid: s.valid, invalid: s.invalid,
-    ta: enc(s.fa.agg), tb: enc(s.fb.agg), aggregation, publish,
+    ta: enc(s.fa.agg), tb: enc(s.fb.agg), aggregation, part, publish,
   }
 }
 

@@ -92,6 +92,9 @@ ciphertexts, signatures), as each schema field says.
 | `collective` | when a collective registers, rotates keys or closes (`stance-v1`) | Its id, its admins' stance keys, the publisher's admission signature (17.2) |
 | `stance` | before a stage's stance lock (`stance-v1`) | One collective's signed choice on one stage (17.2) |
 | `follows` | at a `standing-v1` stage's close (`follows-v1`) | Each collective's vote-follower count, noised, above a floor (17.5) |
+| `draw` | about monthly (`proof-draw-v1`) | Which results the next draw picks from, how many, and when (section 22) |
+| `drawResult` | once the draw's randomness has settled | The public randomness, and the stages it picked to be proven (section 22) |
+| `proof` | when a stage's proofs are ready (`proof-draw-v1`) | Its receipts, published after its result (section 22) |
 | `registry` | hourly while the registry runs (`registry-head-v1`) | The head of the registry's own log, signed by the registry (section 19) |
 
 ## 5. Schemes (version 1 registry)
@@ -111,6 +114,7 @@ ciphertexts, signatures), as each schema field says.
 | delegation | `standing-v1` | Section 17: standing delegation to a collective, applied at close |
 | stance | `stance-v1` | Section 17.2: collectives' signed stances on the log |
 | builds | `app-builds-v1` | Section 20: the app builds a stage takes ballots from |
+| proof | `proof-draw-v1` | Section 22: results are published at once, and stages picked by public randomness are proven afterwards |
 | disclosure | `sdc-kl-v1` | Section 10 |
 | slice | `confidential-space-dp-v1` | Live slices from an attested Google Confidential Space workload, minimum group size plus differential-privacy noise |
 | anchor | `ots-bitcoin-v1`, `ethereum-l1-v1` | Section 7 |
@@ -757,6 +761,9 @@ its shards are (14.4); the files go up before the `tally` entry. To check one, c
 built yourself (`count_prover check` in `proof/zkvm`), then compare its journal as 15.12 says. The `imageId` in the entry only says which
 build to use: it proves nothing.
 
+**Under `proof-draw-v1`** (section 22) `receipts` MUST be empty: the entry goes out as soon as the count is done, and a stage's receipts come later, in a
+`proof` entry. What follows about receipts is for stages without that scheme.
+
 **Each result's fields:**
 - **`result: counted`** requires all four receipts and every field except `reason`.
 - **`below-k`** gives `valid`, `invalid` and the commitments, but no totals, tables or report. It needs all four receipts too: they
@@ -932,7 +939,8 @@ this package to the same bytes. `H(name, x)` is `SHA-256("devote-record/" || nam
 - `csel` is over entries in strictly rising order of ballot digest, then stage, so none is counted twice. `count` is how many.
 - `own` and `other` are the hashes of its own verifier list, which the program computes, and of the other aggregator's, which it is
   given. Each proof fixes what the other was given: A's `own` is B's `other`, and the reverse.
-- `agg` are the hashes of its aggregate share per table (15.6), over the `valid` ballots.
+- `agg` are the hashes of its aggregate share per table (15.6), over the `valid` ballots, for the tables the proof covers: every table of the
+  plan, or under `proof-draw-v1` `totals` alone (22.4). The journal then also has `"left": <hex>`.
 - **`missing`** is how many selected ballots the aggregator says it holds no matching half of. A proof can't show that something is
   absent, so this is the aggregator's word, and a checker shows it. Every other invalid ballot is proved to be the phone's own doing:
   commitments that aren't one per table, a half of the wrong length, a share that doesn't decode, or a check that fails.
@@ -1569,6 +1577,98 @@ checkpoints every witness has signed.
 lets people see it coming. `checkStageMachines` reads an attestation, it doesn't check its signature. A machine changed for another while
 the stage is open isn't in the manifest. The registry's image isn't either.
 
+## 22. Proofs by draw (`proof-draw-v1`)
+
+Proving a count (15.7) costs far more than counting it, and the cost grows with the ballots. A stage that declares
+`schemes.proof = "proof-draw-v1"` publishes its result as soon as it is counted. Afterwards, stages picked by public randomness are proven, and so
+is every stage that said before it opened that it always would be. Nobody, the publisher included, knows which results will be picked when they
+are published, and by then nothing about them can change.
+
+### 22.1 The manifest
+
+```json
+"proof": { "when": "always" } | { "when": "drawn", "count": <n >= 1>, "percent": <0..100> }
+```
+is there with the scheme, and only with it. `count` and `percent` are the least its draw may take (22.3). They are fixed before anyone votes in the stage: a
+publisher can take more at any draw, and can promise less only to stages that open later.
+
+### 22.2 What the result fixes
+
+The stage's `tally` entry is 15.7's, with `receipts` empty. Its commitments, its beacon and the stage's `received` entry fix every
+member of the journals (15.12) that its receipts will have, but for what 22.4 and 15.12 name as an aggregator's own to say. So a proof made later can only be of the
+count that was published. A stage whose count was not what its entry says can't be proven at all.
+
+A and B MUST keep a stage's ballots until its proof is on the record or its draw has passed it over, and those of a bill's earlier stages for as long as a
+later one may still be proven (22.5).
+
+### 22.3 The draw
+
+**The `draw` entry** names what is drawn from before anyone can know the outcome:
+```json
+{ "scheme": "proof-draw-v1", "drawAt": <time>, "count": <n>, "percent": <0..100> }
+```
+- **The pool** is every stage with `when: "drawn"` whose `tally` entry is before this entry in the log and isn't in the pool of an earlier `draw`. So each
+  result is in exactly one draw, the first after it, and the log's own order says which.
+- `drawAt` is a whole-second time. The entry MUST be covered by an anchor (section 7) in a block from before `drawAt`. Without one nothing shows
+  that the pool was fixed before the randomness was known, and a checker says so.
+- `count` and `percent` MUST be at least those of every stage in the pool.
+- `drawAt` MUST be at most 40 days after the `closesAt` of every stage in the pool. A result that no draw has taken by then is overdue.
+
+**The randomness** is section 16's three sources, with `drawAt` in place of P:
+```
+beacon   = SHA-256("devote-record/draw-beacon/v1" || 0x00 || JCS(draw entry's leaf index) || 0x00
+                   || drand randomness (32) || Ethereum block hash (32) || Bitcoin block hash (32))
+score(m) = SHA-256("devote-record/draw/v1" || 0x00 || beacon (32) || 0x00 || JCS(m))      m: the stage's manifest index
+```
+
+**Who is picked.** The pool is split in two: the stages with a result (`counted`), and those without (`none`). From each group the lowest scores are picked:
+- of those with a result, `max(count, ceil(size * percent / 100))`, or all if there are fewer;
+- of those without, `max(1, ceil(size * percent / 100))`, or all if there are fewer. A stage with no result can hide one: that too few voted is otherwise the
+  aggregators' word.
+
+**The `drawResult` entry** writes the outcome down. Anyone can compute it from the `draw` entry and the three sources:
+```json
+{ "draw": <leaf index>, "drand": { ... }, "ethereum": { ... }, "bitcoin": { ... }, "beacon": <hex>, "drawn": [<manifest>, ...] }
+```
+The sources are as in the `cutoff` entry, and `drawn` is in rising order. An empty pool still has its `draw` and `drawResult`.
+
+### 22.4 The `proof` entry
+
+```json
+{ "manifest": <leaf index>, "receipts": [ <as in 15.7> ] }
+```
+- A stage's receipts are those of all its `proof` entries. A stage that is **due** needs the ones 15.7 requires for its result: all four for `counted`
+  and `below-k`, the `selection` one for `flood`.
+- **Due** means `when: "always"`, or picked. The proof is due within 28 days: of the stage's `closesAt`, or of `drawAt`. A due stage without its proof after
+  that is a **missed proof**. That may be a fault or a false result, and nothing on the record tells which, so a checker MUST show it as plainly as a failed proof.
+- Any other stage may be proven too. A receipt that doesn't check is a problem whichever stage it is of.
+
+**What the `aggregation` receipts cover.** Both cover every table, or both cover `totals` alone. With `totals` alone:
+- Each proves that it checked every selected ballot's `totals` half against the ballot's commitment, computed its `totals` entry in its verifier list
+  honestly, and summed `totals` over the valid ballots.
+- A ballot is valid only if it is valid in every table (15.5). One that is valid in `totals` and is left out for another table must be shown to fail there: the
+  aggregator proves its own entry for that table too, for that ballot, and that the two entries fail. `left` is
+  `H("proof-left", [[<place in C_sel, from 0>, <table>], ...])` over these ballots in order. It MUST be the same in both journals, so both prove their entry for the same
+  table. A vote can't be left out of the totals on anyone's word.
+- The breakdowns are **not** proven. The `publish` receipt still proves that they are `TA_t + TB_t` cut to the rules (15.6), and the entry shows whether they add up to
+  the proven totals. How each splits those totals rests on the attested code. A checker says so.
+
+### 22.5 Where a `selection` proof starts
+
+15.12's rules hold, with one difference: most stages have no proof to go on from. So a proof MAY start at any earlier stage's receipt that 15.12 lets it, or at the log's start. A bill's
+later stage still goes on from its own bill's stage before it. If that one isn't proven, its `selection` receipt is published with the later one's, in a `proof` entry of its own, and so
+on back to the bill's first stage. Such an entry says nothing about that stage's count.
+
+### 22.6 What this shows, and what it doesn't
+
+- **The chance of being caught is public.** With `n` picked of `N`, one false result is picked with probability `n / N`, and of `f` false ones at least one with
+  probability `1 - C(N - f, n) / C(N, n)`. It is small for one false result among many. A stage that matters should be `always`.
+- **A result that isn't proven rests on what 15.7's receipts would have replaced:** the attested code of A and B, and voters' own checks of their records (14.7). A checker MUST NOT show such a
+  result as proven.
+- **Which stages are `always` is the publisher's choice,** made in public before each opens.
+
+`src/draw.ts` has the pool, the scores, the picks and each stage's standing (`drawBeacon`, `drawnFrom`, `checkDraws`).
+
 ## Appendix A. Canonical ladders (Great Britain, version 1)
 
 Phones, the enclave and published tables use these names and values.
@@ -1585,6 +1685,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 25 (2026-12-29):** proofs by draw (section 22): scheme `proof-draw-v1`, the manifest's `proof`, and the entries `draw`, `drawResult` and `proof`. An `aggregation` receipt
+  may cover `totals` alone (22.4), for stages under that scheme. Stages without it are unchanged. No stage has published a receipt.
 - **Draft 24 (2026-12-28):** what a proof's receipt file is, where its `uri` points, and how to check one (15.7). No entry changes.
 - **Draft 23 (2026-12-28):** the registry's restatement (15.14): every account written once when its log takes the committed form, so a `selection`
   proof can start there; `restated` in its journal, and what a checker refuses (15.12). No entry on the record changes, and no stage has published a receipt.

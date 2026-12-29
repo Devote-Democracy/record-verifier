@@ -3,7 +3,7 @@ import { canonicalize, utf8 } from './canonical.ts'
 import { sha256 } from './hash.ts'
 import type { ReceivedBody } from './bound.ts'
 import { stanceInForce, type DelegStage } from './deleg.ts'
-import type { DisclosureParams, TablePlan, TallyBody, TallyResult, TallyScheme } from './tally.ts'
+import type { DisclosureParams, LeftOut, TablePlan, TallyBody, TallyResult, TallyScheme } from './tally.ts'
 
 /**
  * SPEC.md 15.12: what the count's receipts say. Each proof program (`proof/`, in Rust) ends by writing one canonical JSON
@@ -33,9 +33,12 @@ export type AggregationJournal = {
   missing: number
   /** The hashes of its own verifier list and of the other aggregator's. */
   own: string; other: string
-  /** The hash of its aggregate share, per table. */
+  /** The hash of its aggregate share, per table the proof covers: every one, or `totals` alone (22.4). */
   agg: Record<string, string>
+  /** Only with `totals` alone: `leftHash` of the ballots valid in it and proved to fail in another table. */
+  left?: string
 }
+export const leftHash = (left: LeftOut) => hashOf('proof-left', left)
 /** B's publishing step: the published numbers are 15.6 applied to TA + TB. */
 export type PublishJournal = {
   v: 1; statement: 'publish'; manifest: number; plan: string; disclosure: string; valid: number; invalid: number
@@ -67,16 +70,17 @@ export const journalBytes = (j: SelectionJournal | AggregationJournal | PublishJ
 /**
  * The journals a counted stage's receipts must have. `stages` gives the beacon and tally scheme of the stage and of each earlier
  * stage whose ballots it counts, from their own entries. `missing` is each aggregator's own number, read from its journal: show it, since anything but 0 means that
- * aggregator left ballots out by its own word.
+ * aggregator left ballots out by its own word. `left` is for proofs that cover `totals` alone (22.4): `leftHash`, or what both journals say it is.
  */
-export async function expectedJournals(plan: TablePlan, disclosure: DisclosureParams, body: TallyBody, stages: AggregationJournal['stages'], missing: { a: number; b: number }) {
+export async function expectedJournals(plan: TablePlan, disclosure: DisclosureParams, body: TallyBody, stages: AggregationJournal['stages'], missing: { a: number; b: number }, left?: string) {
   const { commitments: c, valid, invalid } = body
   if (!c || valid === undefined || invalid === undefined) throw new RangeError('only a counted or below-k stage has these receipts')
   for (const m of [missing.a, missing.b]) if (!Number.isSafeInteger(m) || m < 0 || m > invalid) throw new RangeError('more ballots missing than invalid')
   const planH = await planHash(plan)
+  const covered = (agg: Record<string, string>) => (left === undefined ? { agg } : { agg: { [plan.tables[0]!.id]: agg[plan.tables[0]!.id]! }, left })
   const aggregation = (role: 'a' | 'b'): AggregationJournal => ({
     v: 1, statement: 'aggregation', role, manifest: body.manifest, plan: planH, stages, csel: c.csel, count: valid + invalid, valid, missing: missing[role],
-    own: role === 'a' ? c.verifyA : c.verifyB, other: role === 'a' ? c.verifyB : c.verifyA, agg: role === 'a' ? c.ta : c.tb,
+    own: role === 'a' ? c.verifyA : c.verifyB, other: role === 'a' ? c.verifyB : c.verifyA, ...covered(role === 'a' ? c.ta : c.tb),
   })
   const publish: PublishJournal = {
     v: 1, statement: 'publish', manifest: body.manifest, plan: planH, disclosure: await disclosureHash(disclosure), valid, invalid, ta: c.ta, tb: c.tb, result: await resultHash(body),

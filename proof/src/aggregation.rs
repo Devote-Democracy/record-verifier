@@ -1,8 +1,8 @@
 //! One aggregator's half of the count (SPEC.md 15.5): over exactly the selected ballots, its verifier list, which ballots are
-//! valid by both lists, and its sum of the valid ones.
+//! valid by both lists, and its sum of the valid ones. Either for every table, or for `totals` alone (22.4), at a small part of the work.
 
 use crate::field::F;
-use crate::json::{n, obj, s};
+use crate::json::{arr, n, obj, s};
 use crate::plan::{chunk_length, Plan};
 use crate::prio3::{write, Histogram, Mine};
 use crate::xof::Hash;
@@ -33,8 +33,9 @@ pub struct Half {
     /// The ballot's commitments, canonical JSON: the bytes its digest is of.
     #[serde(with = "serde_bytes")]
     pub commitments: Vec<u8>,
-    /// This aggregator's shares, in the plan's table order.
-    pub tables: Vec<HalfTable>,
+    /// This aggregator's shares, in the plan's table order. For `totals` alone: that one, and for a ballot that is valid in it and
+    /// left out, or that this aggregator couldn't read, the table that shows why.
+    pub tables: Vec<Option<HalfTable>>,
 }
 /// A selected ballot, and this aggregator's half of it if it holds one.
 #[derive(Clone, Serialize, Deserialize)]
@@ -62,6 +63,9 @@ pub struct Input {
     /// The other aggregator's verifier list.
     #[serde(with = "serde_bytes")]
     pub other: Vec<u8>,
+    /// For `totals` alone: its own verifier list, of which only the entries for shares it is given are proved to be honest. None for every table.
+    #[serde(with = "serde_bytes")]
+    pub own: Option<Vec<u8>>,
 }
 
 struct Tab {
@@ -94,6 +98,8 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
     let mut own = Sha256::new();
     own.update(domain(if input.role == Role::A { "verify-a" } else { "verify-b" }));
     let mut other = &input.other[..];
+    let mut said = input.own.as_deref();
+    let mut left = vec![];
     let (mut valid, mut missing) = (0, 0);
 
     for (i, b) in input.ballots.iter().enumerate() {
@@ -106,7 +112,7 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
         used.insert(b.stage);
         let keys = keys.get(&b.stage).ok_or("a ballot's stage isn't given")?;
 
-        let held = holding(input.role, &tabs, b)?;
+        let held = holding(input.role, &tabs, b, said.is_some())?;
         if matches!(held, Holding::Missing) {
             missing += 1;
         }
@@ -115,10 +121,17 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
             _ => None,
         };
         for j in 0..tabs.len() {
-            match &mine {
-                Some(m) => {
+            let entry = mine.as_ref().map(|m| m[j].as_ref().map(|m| &m.encoded[..]));
+            if let Some(list) = &mut said {
+                let said = take_entry(list, &tabs[j])?;
+                // for a table it isn't given the shares of, the list is this aggregator's word
+                ensure(matches!(entry, Some(None)) || said == entry.flatten(), "its list isn't what its shares come to")?;
+                continue;
+            }
+            match entry.flatten() {
+                Some(e) => {
                     own.update([1]);
-                    own.update(&m[j].encoded);
+                    own.update(e);
                 }
                 None => own.update([0]),
             }
@@ -129,29 +142,47 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
             theirs.push(take_entry(&mut other, t)?);
         }
         let (Some(mine), Some(half)) = (mine, &b.half) else { continue };
-        let accepted = mine.iter().zip(theirs).zip(&tabs).zip(&half.tables).all(|(((m, o), t), h)| {
-            let (Some(theirs), Ok(public)) = (o.and_then(|o| t.vdaf.verifier(o)), h.public_share[..].try_into()) else { return false };
+        let accepts = |j: usize| -> Option<bool> {
+            let (m, h) = (mine[j].as_ref()?, half.tables[j].as_ref()?);
+            let t = &tabs[j];
+            let (Some(theirs), Ok(public)) = (theirs[j].and_then(|o| t.vdaf.verifier(o)), h.public_share[..].try_into()) else { return Some(false) };
             let ours = m.verifier();
             let (a, b) = if input.role == Role::A { (&ours, &theirs) } else { (&theirs, &ours) };
-            t.vdaf.accepts(public, a, b)
-        });
-        if accepted {
-            valid += 1;
-            for (t, m) in tabs.iter_mut().zip(&mine) {
-                t.agg.iter_mut().zip(&m.row).for_each(|(sum, x)| *sum = sum.add(*x));
+            Some(t.vdaf.accepts(public, a, b))
+        };
+        if said.is_some() {
+            if accepts(0) != Some(true) {
+                continue;
             }
+            // valid in the totals: counted, unless it is shown to fail in another table
+            if let Some(j) = (1..tabs.len()).find(|j| mine[*j].is_some()) {
+                ensure(accepts(j) == Some(false), "a ballot is left out for a table it is valid in")?;
+                left.push((i, j));
+                continue;
+            }
+        } else if !(0..tabs.len()).all(|j| accepts(j) == Some(true)) {
+            continue;
+        }
+        valid += 1;
+        for (t, m) in tabs.iter_mut().zip(&mine).filter_map(|(t, m)| Some((t, m.as_ref()?))) {
+            t.agg.iter_mut().zip(&m.row).for_each(|(sum, x)| *sum = sum.add(*x));
         }
     }
     csel.update(if input.ballots.is_empty() { "[]" } else { "]" });
     ensure(other.is_empty(), "the other aggregator's list is too long")?;
+    ensure(said.is_none_or(<[u8]>::is_empty), "its own list is too long")?;
+    if let Some(list) = &input.own {
+        own.update(list);
+    }
     ensure(input.stages.keys().copied().collect::<BTreeSet<_>>() == used, "a stage is missing, or nothing was cast in it")?;
 
     let (other_name, agg_name, role) = match input.role {
         Role::A => ("verify-b", "agg-a", "a"),
         Role::B => ("verify-a", "agg-b", "b"),
     };
-    let journal = obj([
-        ("agg", obj(tabs.iter().map(|t| (t.id.clone(), s(agg_hash(agg_name, &t.id, &write(&t.agg))))))),
+    let covered = if input.own.is_some() { &tabs[..1] } else { &tabs[..] };
+    let mut journal = vec![
+        ("agg", obj(covered.iter().map(|t| (t.id.clone(), s(agg_hash(agg_name, &t.id, &write(&t.agg))))))),
         ("count", n(input.ballots.len())),
         ("csel", s(hex(&csel.finalize()))),
         ("manifest", n(input.manifest as usize)),
@@ -164,8 +195,12 @@ pub fn aggregation(input: &Input) -> Result<Vec<u8>> {
         ("statement", s("aggregation")),
         ("v", n(1)),
         ("valid", n(valid)),
-    ]);
-    Ok(journal.bytes())
+    ];
+    if input.own.is_some() {
+        let left = left.iter().map(|(i, j)| arr([n(*i), s(tabs[*j].id.clone())]));
+        journal.push(("left", s(hex(&hash("proof-left", &[&arr(left).bytes()])))));
+    }
+    Ok(obj(journal).bytes())
 }
 
 /// SPEC.md 15.6: `SHA-256("devote-record/agg-a/v1" || 0x00 || t || 0x00 || encoded aggregate share)`.
@@ -196,14 +231,17 @@ enum Holding<'a> {
 }
 
 /// SPEC.md 15.3's checks of a half against the ballot's digest.
-fn holding<'a>(role: Role, tabs: &[Tab], b: &'a Ballot) -> Result<Holding<'a>> {
+/// `part`: only the shares given are looked at, and `totals`' must be.
+fn holding<'a>(role: Role, tabs: &[Tab], b: &'a Ballot, part: bool) -> Result<Holding<'a>> {
     let Some(half) = &b.half else { return Ok(Holding::Missing) };
     // an honest prover always has these bytes: the digest is of them
     ensure(hash("ballot", &[&half.commitments]) == b.digest, "a half's commitments aren't the ballot's")?;
     let Some(committed) = shares_of(&half.commitments, role, tabs) else { return Ok(Holding::Malformed) };
     let name = if role == Role::A { "share-a" } else { "share-b" };
     let ours = half.tables.len() == tabs.len()
+        && half.tables[0].is_some()
         && half.tables.iter().zip(&committed).all(|(h, c)| {
+            let Some(h) = h else { return part };
             // the hash runs the three together, so their lengths have to be right before it says anything
             h.nonce.len() == 16 && h.public_share.len() == 64 && hash(name, &[&h.nonce, &h.public_share, &h.input_share]) == **c
         });
@@ -225,14 +263,15 @@ fn shares_of(commitments: &[u8], role: Role, tabs: &[Tab]) -> Option<Vec<Vec<u8>
         .collect()
 }
 
-/// verify_init for every table, or None when a share doesn't decode: then all the ballot's entries are 0x00.
-fn verify_init(role: Role, tabs: &[Tab], keys: &StageKeys, half: &Half) -> Option<Vec<Mine>> {
+/// verify_init for every table given, or None when a share doesn't decode: then all the ballot's entries are 0x00.
+fn verify_init(role: Role, tabs: &[Tab], keys: &StageKeys, half: &Half) -> Option<Vec<Option<Mine>>> {
     let id = if role == Role::A { 0 } else { 1 };
     tabs.iter()
         .zip(&keys.tables)
         .zip(&half.tables)
         .map(|((t, (vk, ctx)), h)| {
-            t.vdaf.verify_init(keys.hash, id, vk, ctx, h.nonce[..].try_into().ok()?, h.public_share[..].try_into().ok()?, &h.input_share)
+            let Some(h) = h else { return Some(None) };
+            t.vdaf.verify_init(keys.hash, id, vk, ctx, h.nonce[..].try_into().ok()?, h.public_share[..].try_into().ok()?, &h.input_share).map(Some)
         })
         .collect()
 }

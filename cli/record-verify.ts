@@ -26,7 +26,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
+import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkDraws, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
@@ -90,11 +90,15 @@ if (command === 'log') {
   } finally { rmSync(dir, { recursive: true }) }
   if (!results.length) console.log('No stage has a tally entry yet.')
   for (const r of results) {
-    console.log(`Stage ${r.manifest}: ${r.problems.length ? 'its receipts do NOT show its result' : 'its receipts hold, and show its result'}.`)
+    const waiting = r.proof && { 'awaiting-draw': 'not proven: no draw has taken it yet', 'passed-over': 'not proven: its draw didn\'t pick it', due: `not proven yet: due by ${r.proof.dueBy}`, missed: 'NOT proven in time', published: 'its proof is incomplete' }[r.proof.state]
+    console.log(`Stage ${r.manifest}: ${r.problems.length ? 'its receipts do NOT show its result' : r.proven ? 'its receipts hold, and show its result' : waiting}.`)
     for (const p of r.problems) console.log(`  error: ${p}`)
     for (const n of r.notes) console.log(`  note: ${n}`)
   }
-  process.exit(results.some((r) => r.problems.length) ? 1 : 0)
+  const draws = await checkDraws(log.entries)
+  for (const p of draws.problems) console.log(`Draws: error: ${p}`)
+  for (const n of draws.notes) console.log(`Draws: note: ${n}`)
+  process.exit(results.some((r) => r.problems.length) || draws.problems.length ? 1 : 0)
 } else if (command === 'received' || command === 'check') {
   const index = manifestIndex()
   const { received, issues } = checkReceivedStage(log.entries, index)

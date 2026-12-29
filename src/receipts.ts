@@ -1,6 +1,7 @@
 import { toHex } from './bytes.ts'
 import type { ReceivedBody } from './bound.ts'
 import { checkCutoff, type CutoffBody } from './cutoff.ts'
+import { checkDraws, receiptsOf, usesProofDraw, type StageProof } from './draw.ts'
 import { countingStances, type CollectiveBody, type StanceBody, type Witnessed } from './deleg.ts'
 import { sha256 } from './hash.ts'
 import { checkSelection, delegationFacts, expectedJournals, journalBytes, type AggregationJournal, type SelectionFacts, type SelectionJournal } from './proofs.ts'
@@ -9,8 +10,8 @@ import { registryHeads } from './registry.ts'
 import { disclosureOf, tablePlanOf, type TallyBody, type TallyReceipt, type TallyScheme } from './tally.ts'
 
 /**
- * Checks the RISC Zero receipts of the stages on the record (SPEC.md 15.7, 15.12): each file is the one the `tally` entry names, its proof
- * holds, and it says what the record says. A stage's `selection` proof goes on from an earlier stage's, so those are always read too.
+ * Checks the RISC Zero receipts of the stages on the record (SPEC.md 15.7, 15.12): each file is the one its entry names, its proof
+ * holds, and it says what the record says. A `proof-draw-v1` stage (section 22) may have none, and then `proof` says why. A stage's `selection` proof goes on from an earlier stage's, so those are always read too.
  *
  * This package has no RISC Zero verifier: `open` is one. It must hold the receipt to a program built from public source, never to the
  * entry's own `imageId`, and throw if it doesn't hold.
@@ -25,6 +26,9 @@ export type ReceiptChecks = {
   delegation?: { admissionKeys: { keyId: string; publicKey: string }[]; witnessedAt(index: number): Promise<string | null> }
   /** A stage's beacon. By default from its `cutoff` entry, checked (section 16). */
   beacon?(manifest: number): Promise<string>
+  /** For `proof-draw-v1` stages: when an entry was first fixed in a public chain (`checkDraws`), and the time to judge by. */
+  anchoredAt?(index: number): Promise<string | null>
+  now?: number
 }
 export type StageReceipts = {
   manifest: number
@@ -32,10 +36,14 @@ export type StageReceipts = {
   problems: string[]
   /** What rests on somebody's word and not on a proof, for a person to read. */
   notes: string[]
+  /** Whether its count is shown by receipts that hold. False with no problems: a `proof-draw-v1` result that rests on the machines' word so far. */
+  proven: boolean
+  /** A `proof-draw-v1` stage's standing. */
+  proof?: StageProof
 }
 
 type Received = ReceivedBody & { delegations?: Omit<ReceivedBody, 'manifest'> }
-type Stage = { index: number; bill: string; place: number; body: Record<string, any>; plan: NonNullable<ReturnType<typeof tablePlanOf>>; disclosure: ReturnType<typeof disclosureOf>; standing: boolean }
+type Stage = { index: number; bill: string; place: number; body: Record<string, any>; plan: NonNullable<ReturnType<typeof tablePlanOf>>; disclosure: ReturnType<typeof disclosureOf>; standing: boolean; draw: boolean }
 
 export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): Promise<StageReceipts[]> {
   const places = new Map<string, number>()
@@ -45,7 +53,7 @@ export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): P
     if (!plan) continue
     const bill = e.body.billKey as string, place = (places.get(bill) ?? 0) + 1
     places.set(bill, place)
-    stages.set(index, { index, bill, place, body: e.body, plan, disclosure: disclosureOf(e), standing: e.schemes?.delegation === 'standing-v1' })
+    stages.set(index, { index, bill, place, body: e.body, plan, disclosure: disclosureOf(e), standing: e.schemes?.delegation === 'standing-v1', draw: usesProofDraw(e) })
   }
   const heads = registryHeads(entries).map((x) => x.body.head)
   const entry = (type: string, manifest: number) => entries.find((e) => e.envelope.type === type && e.envelope.body?.manifest === manifest)?.envelope.body
@@ -75,7 +83,8 @@ export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): P
     return { delegations: received.delegations, facts: delegationFacts(s.index, of, counting) }
   }
 
-  const out: (StageReceipts & { stage: Stage; tally: TallyBody; selection?: Uint8Array; to: number; carriers: number[] })[] = []
+  const proofs = new Map((await checkDraws(entries, { now: o.now, anchoredAt: o.anchoredAt })).stages.map((x) => [x.manifest, x]))
+  const out: (StageReceipts & { stage: Stage; tally: TallyBody; receipts: TallyReceipt[]; selection?: Uint8Array; to: number; carriers: number[] })[] = []
   const opened = async (r: TallyReceipt) => {
     const file = await o.fetch(r.uri)
     if (toHex(await sha256(file)) !== r.sha256) throw new Error('the file is not the one the entry names')
@@ -91,9 +100,13 @@ export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): P
   for (const s of stages.values()) {
     const tally = entry('tally', s.index) as TallyBody | undefined
     if (!tally) continue
-    const x: (typeof out)[number] = { manifest: s.index, problems: [], notes: [], stage: s, tally, to: Infinity, carriers: [] }
+    const receipts = receiptsOf(entries, s.index), proof = proofs.get(s.index)
+    const x: (typeof out)[number] = { manifest: s.index, problems: [], notes: [], proven: false, stage: s, tally, receipts, to: Infinity, carriers: [], ...(proof ? { proof } : {}) }
     out.push(x)
-    const mine = tally.receipts.filter((r) => r.role === 'selection')
+    if (s.draw && tally.receipts.length) x.problems.push('its tally entry has receipts, which this stage\'s doesn\'t')
+    if (proof?.state === 'missed') x.problems.push(`it was to be proven by ${proof.dueBy}, and isn't`)
+    const mine = receipts.filter((r) => r.role === 'selection')
+    if (s.draw && receipts.length === 0) continue
     if (mine.length !== 1) { x.problems.push(`it has ${mine.length} selection receipts, not one`); continue }
     await attempt(x.problems, 'selection', async () => {
       x.selection = await opened(mine[0]!)
@@ -124,9 +137,13 @@ export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): P
 
   for (const x of out) {
     const { stage: s, tally } = x
-    if ((o.manifests && !o.manifests.includes(s.index)) || (tally.result === 'none' && tally.reason === 'flood')) continue
+    if (o.manifests && !o.manifests.includes(s.index)) continue
+    if (tally.result === 'none' && tally.reason === 'flood') { x.proven = !!x.selection && !x.problems.length; continue }
+    const counts = x.receipts.filter((r) => r.role !== 'selection')
+    // a selection alone is there for a later stage of its bill to go on from (22.5)
+    if (s.draw && counts.length === 0) continue
     await attempt(x.problems, 'count', async () => {
-      const journals = await Promise.all(tally.receipts.filter((r) => r.role !== 'selection').map(async (r) => ({ role: r.role, bytes: await opened(r) })))
+      const journals = await Promise.all(counts.map(async (r) => ({ role: r.role, bytes: await opened(r) })))
       const publish = journals.filter((j) => j.role === 'publish')
       const halves = journals.filter((j) => j.role === 'aggregation').map((j) => ({ ...j, said: parsed<AggregationJournal>(j.bytes) }))
       const [a, b] = (['a', 'b'] as const).map((role) => halves.filter((h) => h.said.role === role))
@@ -140,12 +157,17 @@ export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): P
         cast[k] = { beacon: await beacon(c.index), tally: c.plan.tally }
       }
       const missing = { a: a![0]!.said.missing, b: b![0]!.said.missing }
-      const want = await expectedJournals(s.plan, s.disclosure, tally, cast, missing)
+      const left = a![0]!.said.left
+      if (left !== undefined && !s.draw) throw new Error('its proofs cover the totals alone, and it needs them for every table')
+      if (left !== b![0]!.said.left) throw new Error('A\'s and B\'s proofs don\'t cover the same: other tables, or other ballots left out')
+      const want = await expectedJournals(s.plan, s.disclosure, tally, cast, missing, left)
       for (const [name, j, w] of [['A\'s aggregation', a![0]!.bytes, want.a], ['B\'s aggregation', b![0]!.bytes, want.b], ['publish', publish[0]!.bytes, want.publish]] as const) {
         if (toHex(j) !== toHex(journalBytes(w))) x.problems.push(`${name}: it states something else than the record`)
       }
+      if (left !== undefined && s.plan.tables.length > 1) x.notes.push('its totals are proven; how its breakdowns split them is the machines\' word')
       for (const role of ['a', 'b'] as const) if (missing[role]) x.notes.push(`${role.toUpperCase()} says it holds no matching half of ${missing[role]} selected ballot(s), which were not counted`)
+      x.proven = !x.problems.length
     })
   }
-  return out.filter((x) => !o.manifests || o.manifests.includes(x.manifest)).map(({ manifest, problems, notes }) => ({ manifest, problems, notes }))
+  return out.filter((x) => !o.manifests || o.manifests.includes(x.manifest)).map(({ manifest, problems, notes, proven, proof }) => ({ manifest, problems, notes, proven, ...(proof ? { proof } : {}) }))
 }

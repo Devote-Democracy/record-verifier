@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{input, publishing, text, vectors};
+use common::{input, part, publishing, text, vectors};
 use count_proof::aggregation::{aggregation, Input, Role};
 use count_proof::publish::publish;
 use serde_json::Value;
@@ -47,11 +47,11 @@ fn a_ballot_cannot_be_dropped_changed_or_added_quietly() {
     assert_ne!(j["own"], base["own"]);
     // other shares than the ballot commits to: the same as none
     let mut i = honest.clone();
-    i.ballots[0].half.as_mut().unwrap().tables[0].input_share[0] ^= 1;
+    i.ballots[0].half.as_mut().unwrap().tables[0].as_mut().unwrap().input_share[0] ^= 1;
     assert_eq!(run(&i).unwrap(), j);
     // moving bytes between fields keeps the hash's input, not the lengths
     let mut i = honest.clone();
-    let t = &mut i.ballots[0].half.as_mut().unwrap().tables[0];
+    let t = i.ballots[0].half.as_mut().unwrap().tables[0].as_mut().unwrap();
     t.nonce.push(t.public_share.remove(0));
     assert_eq!(run(&i).unwrap(), j);
     // another ballot's commitments
@@ -80,6 +80,74 @@ fn a_ballot_cannot_be_dropped_changed_or_added_quietly() {
     let k = i.ballots.iter().position(|b| b.stage == 3).unwrap();
     i.ballots[k].stage = 7;
     assert_ne!(run(&i).unwrap()["csel"], base["csel"]);
+}
+
+#[test]
+fn the_totals_alone_come_to_the_references_journals() {
+    let v = vectors();
+    for (role, key) in [(Role::A, "a"), (Role::B, "b")] {
+        let journal = String::from_utf8(aggregation(&part(&v, role)).unwrap()).unwrap();
+        assert_eq!(journal, text(&v["part"][key]));
+        let (few, all): (Value, Value) = (serde_json::from_str(&journal).unwrap(), run(&input(&v, role)).unwrap());
+        for same in ["csel", "count", "valid", "missing", "own", "other", "plan", "stages"] {
+            assert_eq!(few[same], all[same], "{same}");
+        }
+        assert_eq!((few["agg"].as_object().unwrap().len(), &few["agg"]["totals"]), (1, &all["agg"]["totals"]));
+    }
+}
+
+#[test]
+fn no_vote_is_left_out_of_the_totals_on_anyones_word() {
+    let v = vectors();
+    let (place, table) = (v["part"]["left"][0][0].as_u64().unwrap() as usize, 1);
+    for role in [Role::A, Role::B] {
+        let (honest, full) = (part(&v, role), input(&v, role));
+        let base = run(&honest).unwrap();
+        // a vote that is valid everywhere can't be left out for its other table
+        let k =
+            (0..honest.ballots.len()).find(|k| *k != place && honest.ballots[*k].half.as_ref().is_some_and(|h| h.tables[table].is_none())).unwrap();
+        let mut i = honest.clone();
+        i.ballots[k].half.as_mut().unwrap().tables[table] = full.ballots[k].half.as_ref().unwrap().tables[table].clone();
+        assert!(run(&i).unwrap_err().contains("left out for a table it is valid in"));
+        // one that is left out and not shown to fail is counted, so the number and the list of those left out say so
+        let mut i = honest.clone();
+        i.ballots[place].half.as_mut().unwrap().tables[table] = None;
+        let j = run(&i).unwrap();
+        assert_eq!(j["valid"].as_u64().unwrap(), base["valid"].as_u64().unwrap() + 1);
+        assert_ne!((&j["left"], &j["agg"]), (&base["left"], &base["agg"]));
+        // its own list can't say anything else than its shares come to, for the totals or for the table that decides
+        let sizes: Vec<usize> = [3, 21].iter().map(|n| 1 + 16 * (2 + 2 * count_proof::plan::chunk_length(*n)) + 32).collect();
+        let mut at = 0;
+        for (n, b) in honest.ballots.iter().enumerate() {
+            let list = honest.own.as_ref().unwrap();
+            for (t, size) in sizes.iter().enumerate() {
+                if list[at] == 0 {
+                    at += 1;
+                    continue;
+                }
+                let mut i = honest.clone();
+                i.own.as_mut().unwrap()[at + 5] ^= 1;
+                if b.half.as_ref().unwrap().tables[t].is_some() {
+                    assert!(run(&i).unwrap_err().contains("isn't what its shares come to"), "{n} {t}");
+                } else {
+                    // where it is only its word, the list's hash still fixes it
+                    assert_ne!(run(&i).unwrap()["own"], base["own"]);
+                }
+                at += size;
+            }
+        }
+        assert_eq!(at, honest.own.as_ref().unwrap().len(), "every entry was tried");
+        // an entry of none for a ballot it can read, more list, or less
+        let mut i = honest.clone();
+        i.own.as_mut().unwrap().push(0);
+        assert!(run(&i).unwrap_err().contains("too long"));
+        i.own.as_mut().unwrap().truncate(honest.own.as_ref().unwrap().len() - 1);
+        assert!(run(&i).is_err());
+        // without a ballot's totals it holds nothing: missing, and its list can't have an entry then
+        let mut i = honest.clone();
+        i.ballots[k].half.as_mut().unwrap().tables[0] = None;
+        assert!(run(&i).unwrap_err().contains("isn't what its shares come to"));
+    }
 }
 
 #[test]

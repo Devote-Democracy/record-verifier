@@ -320,27 +320,44 @@ export function parseVerifierList(plan: TablePlan, count: number, list: Uint8Arr
 }
 
 /**
+ * The ballots valid in `totals`, the first table, and left out for another: each one's place in C_sel and the first table it fails in, by both lists.
+ * Both aggregators come to the same (22.4).
+ */
+export type LeftOut = [number, string][]
+
+/**
  * After the exchange: which ballots are valid (in every table) and this role's aggregate share per table, summed
  * over the valid ones. `own` is this role's verifyInit, `other` the other role's list (its hash already checked).
  */
-export function finishRole(plan: TablePlan, role: 'a' | 'b', own: RoleInit, other: Uint8Array): { valid: boolean[]; agg: Record<string, F[]> } {
+export function finishRole(plan: TablePlan, role: 'a' | 'b', own: RoleInit, other: Uint8Array): { valid: boolean[]; agg: Record<string, F[]>; left: LeftOut } {
   const mine = parseVerifierList(plan, own.order.length, own.list)
   const theirs = parseVerifierList(plan, own.order.length, other)
   const agg: Record<string, F[]> = Object.fromEntries(plan.tables.map(({ id }) => [id, tableVdaf(plan, id).aggInit()]))
+  const left: LeftOut = []
   const valid = own.order.map((s, i) => {
-    const states = own.states[i]
-    if (!states) return false
-    return plan.tables.every(({ id: t }, j) => {
+    if (!own.states[i]) return false
+    const fails = plan.tables.findIndex(({ id: t }, j) => {
       const a = role === 'a' ? mine[i]![j] : theirs[i]![j]
       const b = role === 'a' ? theirs[i]![j] : mine[i]![j]
-      return !!a && !!b && tableVdaf(plan, t, own.tallies[i]).allAccept(tableCtx(s.stage, t), s.half![t]!.publicShare, [a, b])
+      return !(a && b && tableVdaf(plan, t, own.tallies[i]).allAccept(tableCtx(s.stage, t), s.half![t]!.publicShare, [a, b]))
     })
+    if (fails > 0) left.push([i, plan.tables[fails]!.id])
+    return fails < 0
   })
   own.order.forEach((_, i) => {
     if (!valid[i]) return
     for (const { id: t } of plan.tables) agg[t] = tableVdaf(plan, t).aggUpdate(agg[t]!, own.states[i]![t]!.outShare)
   })
-  return { valid, agg }
+  return { valid, agg, left }
+}
+
+/**
+ * The tables whose shares a proof of `totals` alone takes (22.4), per ballot in C_sel's order: `totals`; for one left out, also the table it fails in; and
+ * every table of one this aggregator couldn't read, since any of them may be why.
+ */
+export const partTables = (plan: TablePlan, own: RoleInit, left: LeftOut): string[][] => {
+  const all = plan.tables.map((t) => t.id), out = new Map(left)
+  return own.order.map((_, i) => (own.states[i] ? [all[0]!, ...(out.has(i) ? [out.get(i)!] : [])] : all))
 }
 
 /** SHA-256("devote-record/agg-a/v1" || 0x00 || t || 0x00 || encoded aggregate share): what A's and B's proofs publish. */
@@ -461,13 +478,16 @@ type Problem = string
 /**
  * What anyone can check of a `tally` entry from public data (15.8): its shape against the plan, the k rule on
  * the totals, sdc-kl-v1 on every published group and remainder, the marginals flag, and that the numbers add up.
- * The receipts are not checked here: that needs a RISC Zero verifier and the published image ids.
+ * The receipts are not checked here: that needs a RISC Zero verifier and the published image ids. `drawn`: a `proof-draw-v1` stage's (22.2),
+ * whose receipts come in entries of their own.
  */
-export function checkTallyBody(plan: TablePlan, p: DisclosureParams, body: TallyBody): Problem[] {
+export function checkTallyBody(plan: TablePlan, p: DisclosureParams, body: TallyBody, drawn = false): Problem[] {
   const out: Problem[] = []
   if (body.scheme !== plan.tally) return [`the tally scheme is ${body.scheme}, not the stage's ${plan.tally}`]
   const roles = body.receipts.map((r) => r.role)
+  if (drawn && roles.length) out.push('a proof-draw-v1 stage\'s tally entry has no receipts')
   const needsAll = () => {
+    if (drawn) return
     for (const role of ['selection', 'aggregation', 'publish'] as const) if (!roles.includes(role)) out.push(`the ${role} receipt is missing`)
     if (roles.filter((x) => x === 'aggregation').length === 1) out.push('an aggregation receipt is missing: one is needed from A and one from B')
   }
@@ -481,7 +501,7 @@ export function checkTallyBody(plan: TablePlan, p: DisclosureParams, body: Tally
     } else if (body.reason === 'flood') {
       if (body.commitments || body.valid !== undefined) out.push('a flooded stage has no selection, so no counts or commitments')
     } else out.push('a stage with no result must give its reason')
-    if (!roles.includes('selection')) out.push('a stage with no result still needs the selection receipt')
+    if (!drawn && !roles.includes('selection')) out.push('a stage with no result still needs the selection receipt')
     return out
   }
   if (body.reason) out.push('a counted stage has no reason')
@@ -569,7 +589,7 @@ export function checkTallyStage(entries: LoggedEntry[], manifestIndex: number): 
   if (!t) { issues.push({ severity: 'warning', message: 'No tally entry yet.' }); return { plan, tally: null, issues } }
   if (!received || received.index > t.index) err('the tally entry comes before the stage\'s received entry', t.index)
   const body = t.envelope.body as TallyBody
-  for (const m of checkTallyBody(plan, disclosureOf(manifest), body)) err(m, t.index)
+  for (const m of checkTallyBody(plan, disclosureOf(manifest), body, manifest.schemes?.proof === 'proof-draw-v1')) err(m, t.index)
   issues.push({ severity: 'warning', entry: t.index, message: 'The tally receipts are not verified here: check them with a RISC Zero verifier against the published image ids.' })
   return { plan, tally: body, issues }
 }

@@ -25,6 +25,7 @@ This package is the **specification** of that record ([SPEC.md](SPEC.md)), its *
 | A `prio3-bound-v1` or `prio3-bound-sha256-v1` result: the table plan, carries, totals, tables, the disclosure rules, the marginals | `checkTallyStage`, `checkTallyBody` |
 | Prio3Histogram of draft-irtf-cfrg-vdaf-22, dependency-free, checked against the draft's vectors; with SHA-256 as its hash, against ours | `Prio3Histogram` |
 | The two halves of a ballot (SPEC 15.9): their encoding, padding, the voting key's signature, the checks on arrival | `makeHalves`, `padHalf`, `arriveA`, `arriveB` |
+| Proofs by draw (SPEC 22): which results public randomness picks to be proven, and where each stage stands; `tool/check-cutoff.mjs draw` checks the randomness against public sources | `checkDraws`, `buildDrawResult`, `drawnFrom` |
 | The hidden cutoff (SPEC 16): T and the beacon from drand, Ethereum and Bitcoin after P; `tool/check-cutoff.mjs` rebuilds them from public sources | `buildCutoff`, `checkCutoff`, `cutoffBeacon` |
 | A bound-record stage's manifest (SPEC 15.11): its schemes, roles' keys, plan and hours; Appendix A's ladders as data | `checkBoundManifest`, `GB_LADDERS`, `BOUND_SCHEMES` |
 | Intake's sealed ballot (SPEC 15.10): the fixed-size blob, Intake's checks, the signed receipt | `encodeBlob`, `parseBlob`, `blobSize`, `verifyIntakeReceipt` |
@@ -59,7 +60,7 @@ checkpoint, and lists the stages. `recount` recounts one stage and compares it w
 Stages under `bound-record-v1` (SPEC.md section 14) have no rows to recount: `received` checks the stage's
 rules and, with `--audit`, every shard against the root; `check` reads your own record against it.
 `tally` checks such a stage's result (SPEC.md section 15), and `receipts` the proofs behind it, for every stage or for one
-(`--manifest`). This package has no RISC Zero verifier, so `receipts` runs `count_prover`: build it with `cargo build --release` in
+(`--manifest`). A stage under `proof-draw-v1` (SPEC.md section 22) may have none yet, or never: `receipts` says so, and doesn't call it proven. This package has no RISC Zero verifier, so `receipts` runs `count_prover`: build it with `cargo build --release` in
 `proof/zkvm`. The programs it holds the receipts to are in `proof/programs`, and `proof/programs.sh check` rebuilds them from source.
 
 ## Develop

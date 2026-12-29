@@ -32,6 +32,9 @@ pub fn s(x: impl Into<String>) -> Json {
 pub fn n(x: usize) -> Json {
     Json::Num(x as u64)
 }
+pub fn arr(items: impl IntoIterator<Item = Json>) -> Json {
+    Json::Arr(items.into_iter().collect())
+}
 pub fn obj<K: Into<String>>(members: impl IntoIterator<Item = (K, Json)>) -> Json {
     Json::Obj(members.into_iter().map(|(k, v)| (Key(k.into()), v)).collect())
 }

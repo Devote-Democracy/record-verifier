@@ -26,10 +26,12 @@ pub fn input(v: &Value, role: Role) -> Input {
             half: b[me].is_object().then(|| Half {
                 commitments: text(&b["commitments"]).into(),
                 tables: ["totals", "area"]
-                    .map(|t| HalfTable {
-                        nonce: bytes(&b[me][t]["nonce"]),
-                        public_share: bytes(&b[me][t]["publicShare"]),
-                        input_share: bytes(&b[me][t]["inputShare"]),
+                    .map(|t| {
+                        Some(HalfTable {
+                            nonce: bytes(&b[me][t]["nonce"]),
+                            public_share: bytes(&b[me][t]["publicShare"]),
+                            input_share: bytes(&b[me][t]["inputShare"]),
+                        })
                     })
                     .into(),
             }),
@@ -48,7 +50,23 @@ pub fn input(v: &Value, role: Role) -> Input {
             .collect(),
         ballots,
         other: bytes(&v["lists"][them]),
+        own: None,
     }
+}
+/// The same for `totals` alone: only the shares it takes, and its own list.
+pub fn part(v: &Value, role: Role) -> Input {
+    let me = if role == Role::A { "a" } else { "b" };
+    let mut i = input(v, role);
+    for (b, give) in i.ballots.iter_mut().zip(v["part"]["give"][me].as_array().unwrap()) {
+        let Some(half) = &mut b.half else { continue };
+        for (t, id) in half.tables.iter_mut().zip(["totals", "area"]) {
+            if !give.as_array().unwrap().iter().any(|x| x == id) {
+                *t = None;
+            }
+        }
+    }
+    i.own = Some(bytes(&v["lists"][me]));
+    i
 }
 pub fn shares(v: &Value) -> Vec<Vec<u8>> {
     ["totals", "area"].map(|t| bytes(&v[t])).into()

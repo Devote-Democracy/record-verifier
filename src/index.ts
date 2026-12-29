@@ -35,8 +35,8 @@ export const LOG_ORIGIN = 'record.devotedemocracy.com/log/v1'
 export {
   TALLY_SCHEME, TALLY_SCHEME_SHA256, TALLY_SCHEMES, isTallyScheme, UNSTATED, MAX_TABLE_CELLS, DEFAULT_MAX_WITHHELD_SHARE, tablePlanOf, disclosureOf, checkTablePlan, samePlan, tableLength, tableVdaf, measurementIndex,
   tableCtx, shareHash, shardBallot, castShares, checkHalf, recordShares, verifyKey, cselHash, sortSelected, verifierList, verifierListHash, parseVerifierList,
-  finishRole, aggShareHash, groupPasses, publishTally, checkTallyBody, checkTallyStage,
-  type TableFieldLevel, type TableSpec, type TablePlan, type DisclosureParams, type BallotValues, type TableShares, type HalfTable, type Selected, type RoleInit, type CastStage, type TallyScheme,
+  finishRole, partTables, aggShareHash, groupPasses, publishTally, checkTallyBody, checkTallyStage,
+  type TableFieldLevel, type TableSpec, type TablePlan, type DisclosureParams, type BallotValues, type TableShares, type HalfTable, type Selected, type RoleInit, type LeftOut, type CastStage, type TallyScheme,
   type Counts, type PublishedTable, type DisclosureReport, type TallyResult, type TallyReceipt, type TallyCommitments, type TallyBody,
 } from './tally.ts'
 export {
@@ -57,6 +57,10 @@ export {
   CUTOFF_SCHEME, CUTOFF_WINDOW_SECONDS, CUTOFF_WINDOW_HOURS, cutoffHour, cutoffHoursBeforeLast, DRAND_QUICKNET, BITCOIN_DEPTH, closesAtSeconds, drandRoundAt, drandRoundTime, cutoffBeacon, cutoffSeconds,
   buildCutoff, checkCutoff, cutoffAtMs, type CutoffBody,
 } from './cutoff.ts'
+export {
+  PROOF_DRAW_SCHEME, PROOF_DAYS, DRAW_DAYS, usesProofDraw, checkProofField, drawBeacon, drawScore, drawSize, drawnFrom, drawPool, leastDraw, buildDrawResult, checkDrawResult, receiptsOf,
+  hasAllReceipts, checkDraws, type ProofRule, type DrawBody, type DrawResultBody, type ProofBody, type Pooled, type StageProof, type DrawChecks,
+} from './draw.ts'
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, DEFAULT_ETH_RPC, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
 export { BOUND_SCHEMES, BOUND_SCHEMES_SHA256, DELEG_SCHEMES, DELEG_SCHEMES_SHA256, XWING_PUBLIC_KEY_SIZE, GB_LADDERS, checkBoundManifest, type RoleKey, type IntakeKeys, type ReleaseKeys, type StageRoles } from './manifest_bound.ts'
 export {
@@ -73,7 +77,7 @@ export {
   type MachineRole, type MachineListing, type ContractComparison, type LogHead, type MachineListConfig, type MachineList,
 } from './machines.ts'
 export {
-  planHash, disclosureHash, resultHash, headsHash, delegationHash, delegationFacts, journalBytes, expectedJournals, checkSelection,
+  planHash, disclosureHash, resultHash, headsHash, delegationHash, delegationFacts, journalBytes, expectedJournals, leftHash, checkSelection,
   type AggregationJournal, type DelegationFacts, type PublishJournal, type SelectionFacts, type SelectionJournal, type SelectionPoint,
 } from './proofs.ts'
 export { checkReceipts, type ReceiptChecks, type StageReceipts } from './receipts.ts'

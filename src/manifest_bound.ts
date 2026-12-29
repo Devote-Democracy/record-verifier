@@ -1,6 +1,7 @@
 import { fromBase64Url } from './bytes.ts'
 import { checkBuildsField } from './builds.ts'
 import { CUTOFF_SCHEME } from './cutoff.ts'
+import { checkProofField } from './draw.ts'
 import type { Envelope } from './envelope.ts'
 import { TALLY_SCHEME, TALLY_SCHEME_SHA256, checkTablePlan, tablePlanOf, type TableFieldLevel } from './tally.ts'
 
@@ -68,7 +69,7 @@ export function checkBoundManifest(manifest: Envelope): string[] {
     if (k === 'tally' ? s.tally !== v && s.tally !== sha256.tally : s[k] !== v) out.push(`schemes.${k} must be ${v}${k === 'tally' ? ` or ${sha256.tally}` : ''}`)
   }
   if (s.release !== undefined && s.release !== 'release-v1') out.push('schemes.release, when present, must be release-v1')
-  out.push(...checkBuildsField(manifest))
+  out.push(...checkBuildsField(manifest), ...checkProofField(manifest))
   const b = manifest.body
   const plan = tablePlanOf(manifest)
   if (!b?.tableFields || !b?.tables) out.push('a bound-record stage declares its tableFields and tables (15.1)')
