@@ -11,10 +11,10 @@
  *   record-verify anchors  --base <url> --key <verifier key>
  *   record-verify receipts --base <url> --key <verifier key> --prover <path to count_prover> [--manifest <leaf index>] [--witness <witness key>]
  *
- * recount is for reveal-and-count-v1 stages. A bound-record-v1 stage publishes nothing per ballot:
+ * recount is for reveal-and-count-v1 stages. A bound-record stage publishes nothing per ballot:
  * received checks its rules (and with --audit fetches every shard and checks it against the root),
  * and check reads your own record against it (SPEC.md section 14). Keep the secret files private.
- * tally checks a prio3-bound-v1 stage's published result against its table plan and the disclosure rules
+ * tally checks a bound-record stage's published result against its table plan and the disclosure rules
  * (SPEC.md section 15). receipts checks the proofs behind that result, or behind every stage's: that the right ballots were
  * selected, each was checked, and the published numbers are their sum. It needs a RISC Zero verifier: count_prover, which you
  * build from this repository (`cargo build --release` in proof/zkvm; proof/README.md says how to check the programs in it).
@@ -153,7 +153,7 @@ if (command === 'log') {
 } else {
   const index = manifestIndex()
   if (usesBoundRecord(log.entries.find((e) => e.index === index)?.envelope)) {
-    console.error(`manifest ${index} uses bound-record-v1: nothing is published per ballot, so there are no rows to recount. Use "received" or "check".`)
+    console.error(`manifest ${index} publishes one result: nothing is published per ballot, so there are no rows to recount. Use "received" or "check".`)
     process.exit(2)
   }
   let verifyProof: ((b: Record<string, any>) => Promise<boolean>) | undefined

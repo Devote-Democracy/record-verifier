@@ -1,6 +1,7 @@
 import { canonicalize } from './canonical.ts'
 import { ballotMessage, opensCommitment, type RevealedField } from './commitment.ts'
 import { checkDisclosure, type DisclosureViolation, type PublishedRow } from './disclosure.ts'
+import { usesBoundRecord } from './bound.ts'
 import type { Envelope } from './envelope.ts'
 
 /**
@@ -36,7 +37,7 @@ export async function recountStage(entries: LoggedEntry[], manifestIndex: number
   const byIndex = new Map(entries.map((e) => [e.index, e.envelope]))
   const manifest = byIndex.get(manifestIndex)
   if (!manifest || manifest.type !== 'manifest') throw new Error(`entry ${manifestIndex} is not a manifest`)
-  if (manifest.schemes?.record === 'bound-record-v1') throw new Error(`manifest ${manifestIndex} uses bound-record-v1: nothing is published per ballot, so there are no rows to recount (use checkReceivedStage)`)
+  if (usesBoundRecord(manifest)) throw new Error(`manifest ${manifestIndex} uses ${manifest.schemes!.record}: nothing is published per ballot, so there are no rows to recount (use checkReceivedStage)`)
   if (!opts.verifyProof) issues.push({ severity: 'warning', message: 'Membership proofs were not checked (no Semaphore verifier supplied).' })
 
   const stats = { undecryptable: 0 }

@@ -30,7 +30,7 @@ export const DELEG_CHAIN: ChainNames = { slot: 'deleg-slot', start: 'deleg-chain
 const SEALED_PLAIN = 64
 const SEALED_BYTES = SEALED_PLAIN + 16
 
-export type ReceivedBody = { manifest: number; root: string; shardBits: number; leafCount: number }
+export type ReceivedBody = { manifest: number; root: string; shardBits: number; leafCount: number; delegations?: { root: string; shardBits: number; leafCount: number } }
 export type ChainLeaf = { slot: string; head: string; sealed: string }
 export type ChainShard = { v: 1; manifest: number; shard: number; shardBits: number; leaves: ChainLeaf[]; path: string[] }
 export type BoundRecord = {
@@ -295,26 +295,31 @@ export async function checkBoundRecord(input: { record: unknown; chainKey: Uint8
 }
 
 /**
- * Stage rules for `bound-record-v1` (SPEC.md section 14.6): no ballot or reveal entries, no
+ * Stage rules for `bound-record-v1` and `bound-record-v2` (SPEC.md sections 14.6 and 17.6): no ballot or reveal entries, no
  * `reveal-and-count-v1` tally, exactly one `received` entry after the manifest, shards big enough.
  */
 export function checkReceivedStage(entries: LoggedEntry[], manifestIndex: number): { received: ReceivedBody | null; issues: Issue[] } {
   const issues: Issue[] = []
   const manifest = entries.find((e) => e.index === manifestIndex)?.envelope
   if (!manifest || manifest.type !== 'manifest') throw new Error(`entry ${manifestIndex} is not a manifest`)
-  if (!usesBoundRecord(manifest)) throw new Error(`manifest ${manifestIndex} does not use ${BOUND_RECORD_SCHEME}`)
-  if (manifest.schemes?.tally === 'reveal-and-count-v1') issues.push({ severity: 'error', entry: manifestIndex, message: `${BOUND_RECORD_SCHEME} can't be used with reveal-and-count-v1, which names every counted ballot.` })
+  if (!usesBoundRecord(manifest)) throw new Error(`manifest ${manifestIndex} does not use a bound record`)
+  const scheme = manifest.schemes!.record!, v2 = scheme === 'bound-record-v2'
+  if (manifest.schemes?.tally === 'reveal-and-count-v1') issues.push({ severity: 'error', entry: manifestIndex, message: `${scheme} can't be used with reveal-and-count-v1, which names every counted ballot.` })
   const mine = entries.filter((e) => e.envelope.body?.manifest === manifestIndex)
   for (const e of mine) {
-    if (e.envelope.type === 'ballot' || e.envelope.type === 'reveal') issues.push({ severity: 'error', entry: e.index, message: `A ${e.envelope.type} entry is invalid in a ${BOUND_RECORD_SCHEME} stage: nothing is published per ballot.` })
+    if (e.envelope.type === 'ballot' || e.envelope.type === 'reveal') issues.push({ severity: 'error', entry: e.index, message: `A ${e.envelope.type} entry is invalid in a ${scheme} stage: nothing is published per ballot.` })
   }
   const roots = mine.filter((e) => e.envelope.type === 'received')
   if (roots.length > 1) issues.push({ severity: 'error', message: `Stage has ${roots.length} received entries.` })
   for (const r of roots) if (r.index < manifestIndex) issues.push({ severity: 'error', entry: r.index, message: 'A received entry comes before its manifest.' })
   const received = (roots[0]?.envelope.body as ReceivedBody | undefined) ?? null
   if (received && received.shardBits > maxShardBits(received.leafCount)) issues.push({ severity: 'error', entry: roots[0]!.index, message: `Shards are too small: at most ${maxShardBits(received.leafCount)} shard bits for ${received.leafCount} leaves.` })
+  const d = received?.delegations
+  if (received && v2 !== !!d) issues.push({ severity: 'error', entry: roots[0]!.index, message: v2 ? `The received entry has no delegations, which ${scheme} needs.` : `The received entry has delegations, which a ${scheme} stage can't have.` })
+  if (d && d.shardBits > maxShardBits(d.leafCount)) issues.push({ severity: 'error', entry: roots[0]!.index, message: `Delegation shards are too small: at most ${maxShardBits(d.leafCount)} shard bits for ${d.leafCount} leaves.` })
   if (!received) issues.push({ severity: 'warning', message: 'No received entry yet: the stage has not closed, or its root is missing.' })
   return { received: roots.length === 1 ? received : null, issues }
 }
 
-export const usesBoundRecord = (manifest: Envelope | undefined) => manifest?.schemes?.record === BOUND_RECORD_SCHEME
+/** Whether nothing is published per ballot: `bound-record-v1`, or `bound-record-v2` where collectives' choices count too. */
+export const usesBoundRecord = (manifest: Envelope | undefined) => manifest?.schemes?.record === BOUND_RECORD_SCHEME || manifest?.schemes?.record === 'bound-record-v2'

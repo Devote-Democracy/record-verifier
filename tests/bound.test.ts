@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  auditReceivedTree, buildChainLeaf, buildReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, deriveChainKey, dummyLeaf, maxShardBits,
+  auditReceivedTree, buildChainLeaf, buildReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkReceivedStage, deriveChainKey, dummyLeaf, maxShardBits, usesBoundRecord,
   openView, shardOf, type BoundRecord, type ChainLeaf, type ChainShard, type ReceivedBallot, type ReceivedBody,
 } from '../src/bound.ts'
 import { fromHex, toBase64Url, toHex } from '../src/bytes.ts'
@@ -292,6 +292,23 @@ test('stage rules: one received entry, nothing per ballot, no reveal-and-count',
   assert.match(tiny.issues[0]!.message, /too small/)
 
   await assert.rejects(recountStage([{ index: 0, envelope: boundManifest() }], 0), /bound-record-v1/)
+})
+
+test('stage rules where collectives count too: the same, with the delegation tree\'s root', async () => {
+  const s = await stage([{ key: key(), ballots: [recv(await makeBallot('aye'), 0, 1)] }])
+  const v1 = boundManifest(), v2: Envelope = { ...v1, schemes: { ...v1.schemes, record: 'bound-record-v2', tally: 'prio3-bound-v2', delegation: 'standing-v1', stance: 'stance-v1' } }
+  const { manifest: _m, ...delegations } = s.tree.body
+  const received = (d?: object): Envelope => ({ v: 1, type: 'received', body: { ...s.tree.body, manifest: 0, shardBits: 0, ...(d ? { delegations: d } : {}) } })
+  const check = (m: Envelope, r?: Envelope) => checkReceivedStage([{ index: 0, envelope: m }, ...(r ? [{ index: 1, envelope: r }] : [])], 0)
+  assert.equal(usesBoundRecord(v2), true)
+  const open = check(v2)
+  assert.deepEqual([open.received, open.issues.map((i) => i.severity)], [null, ['warning']], 'an open stage')
+  const good = check(v2, received({ ...delegations, shardBits: 0 }))
+  assert.deepEqual([good.issues, good.received?.delegations?.root], [[], delegations.root])
+  assert.match(check(v2, received()).issues[0]!.message, /has no delegations/)
+  assert.match(check(v1, received({ ...delegations, shardBits: 0 })).issues[0]!.message, /can't have/)
+  assert.match(check(v2, received({ ...delegations, shardBits: 3 })).issues[0]!.message, /Delegation shards are too small/)
+  await assert.rejects(recountStage([{ index: 0, envelope: v2 }], 0), /bound-record-v2/)
 })
 
 // Fixed vectors, for other implementations (the selection role, the phone, the record site).
