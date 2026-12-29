@@ -42,10 +42,11 @@ test('every published record\'s receipts show its results', async () => {
     seen[name] = out.map((x) => x.manifest)
     notes.push(...out.flatMap((x) => x.notes))
   }
-  assert.deepEqual(seen, { 'two bills': [3, 5, 8, 11], flooded: [3], restated: [5], delegation: [3, 11, 25], 'proofs by draw': [3, 5, 8, 9] })
+  assert.deepEqual(seen, { 'two bills': [3, 5, 8, 11], flooded: [3], restated: [5], delegation: [3, 11, 25], 'proofs by draw': [3, 5, 8, 9], 'switched late': [25] })
   assert.match(notes.join(), /held it open/)
   assert.match(notes.join(), /its totals are proven; how its breakdowns split them is the machines' word/)
   assert.match(notes.join(), /wrote every account down again/)
+  assert.match(notes.join(), /votes could already be given to collectives by then: that nobody had is the word of the counting machine's code/)
 })
 
 test('one stage at a time reads the selections it goes on from, and no other stage\'s count', async () => {

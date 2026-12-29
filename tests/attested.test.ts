@@ -18,7 +18,9 @@ function make(name: string, by: string, ca: boolean, hash = 'sha256') {
   ssl('x509', '-req', '-in', `${name}.csr`, ...(by === name ? ['-signkey', `${name}.key`] : ['-CA', `${by}.pem`, '-CAkey', `${by}.key`, '-set_serial', '7']), `-${hash}`, '-days', '30', '-extfile', `${name}.ext`, '-out', `${name}.pem`)
 }
 const pem = (n: string) => readFileSync(join(dir, `${n}.pem`), 'utf8').replace(/-----[^-]+-----|\s/g, '')
+// all before NOW: a certificate made after it isn't valid yet when the tokens are issued
 make('root', 'root', true); make('mid', 'root', true, 'sha384'); make('leaf', 'mid', false)
+make('leaf2', 'mid', false)
 make('evil', 'evil', true); make('evilmid', 'evil', true); make('evilleaf', 'evilmid', false)
 make('under', 'leaf', false) // signed by a certificate that may not sign others
 
@@ -55,7 +57,6 @@ test('every role\'s keys are tied to the image that made them', async () => {
 })
 
 test('certificates several tokens carry are written once, and put back exactly', async () => {
-  make('leaf2', 'mid', false)
   const m = await manifest(token(await claims(A)), token(await claims(V), { chain: ['leaf2', 'mid', 'root'] }))
   const whole = m.body.roles
   const roles = shareCertificates(whole)
