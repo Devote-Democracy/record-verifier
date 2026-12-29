@@ -1,4 +1,4 @@
-import { concat, equalBytes, fromBase64, fromBase64Url, toHex } from './bytes.ts'
+import { concat, equalBytes, fromBase64, fromBase64Url, toBase64Url, toHex } from './bytes.ts'
 import { canonicalBytes, utf8 } from './canonical.ts'
 import type { Envelope } from './envelope.ts'
 import { sha256 } from './hash.ts'
@@ -114,6 +114,67 @@ export async function attestationClaims(token: string, root: Uint8Array): Promis
   return claims
 }
 
+// ---- one copy of each certificate ----
+
+/** The manifest's roles in the order their certificates are looked for. */
+const NAMES = ['a', 'b', 'intake', 'release'] as const
+type Tokens = { [name in (typeof NAMES)[number]]?: { attestation?: string } | undefined }
+/** In a token's `x5c`, a certificate another role's token holds: `a/1` is the second of A's. */
+const SHARED = /^(a|b|intake|release)\/([0-4])$/
+
+const headerOf = (token: string): { text: string; x5c: unknown[]; rest: string } => {
+  const dot = token.indexOf('.')
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(fromBase64Url(token.slice(0, dot)))
+  const x5c = JSON.parse(text)?.x5c
+  return { text, x5c: Array.isArray(x5c) ? x5c : [], rest: token.slice(dot) }
+}
+
+/** A role's token as it was issued, with the certificates it shares with other roles' tokens put back; throws when one isn't there. */
+export function wholeAttestation(roles: Tokens, name: (typeof NAMES)[number]): string {
+  const token = roles[name]?.attestation
+  if (token === undefined) throw new Error('has no attestation')
+  const h = headerOf(token)
+  let text = h.text
+  for (const c of h.x5c) {
+    const m = typeof c === 'string' ? SHARED.exec(c) : null
+    if (!m) continue
+    const held = roles[m[1] as (typeof NAMES)[number]]?.attestation
+    const cert = held === undefined ? undefined : headerOf(held).x5c[Number(m[2])]
+    if (typeof cert !== 'string' || SHARED.test(cert)) throw new Error(`the attestation names a certificate that is not there (${c})`)
+    text = text.replace(JSON.stringify(c), () => JSON.stringify(cert))
+  }
+  return text === h.text ? token : toBase64Url(utf8(text)) + h.rest
+}
+
+/**
+ * SPEC.md 15.11: the roles with each certificate of their tokens kept once, since a manifest is one log entry and an entry holds at most
+ * 65,535 bytes. A token that wouldn't come back exactly as it was issued stays whole.
+ */
+export function shareCertificates<T extends Tokens>(roles: T): T {
+  const out = { ...roles }
+  const seen = new Map<string, string>()
+  for (const name of NAMES) {
+    const role = roles[name]
+    if (!role?.attestation) continue
+    let h: ReturnType<typeof headerOf>
+    try { h = headerOf(role.attestation) } catch { continue }
+    let text = h.text
+    for (const c of h.x5c) {
+      const at = typeof c === 'string' ? seen.get(c) : undefined
+      if (at) text = text.replace(JSON.stringify(c), () => JSON.stringify(at))
+    }
+    if (text !== h.text) {
+      const shared = { ...out, [name]: { ...role, attestation: toBase64Url(utf8(text)) + h.rest } }
+      let back: string | null
+      try { back = wholeAttestation(shared, name) } catch { back = null }
+      if (back === role.attestation) out[name] = shared[name] as T[typeof name]
+    }
+    const kept = headerOf(out[name]!.attestation!).x5c
+    kept.forEach((c, i) => { if (typeof c === 'string' && i <= 4 && !SHARED.test(c) && !seen.has(c)) seen.set(c, `${name}/${i}`) })
+  }
+  return out
+}
+
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === undefined ? [] : [v])
 
 /** That one role's token holds and is over these keys (any of them): the image that made them. Throws with the first thing wrong. */
@@ -143,7 +204,8 @@ export async function checkStageAttestations(manifest: Pick<Envelope, 'body'>, r
     if (!r?.attestation) return { role, image: null, problem: 'has no attestation' }
     const shown = { role, hpke: r.hpke, ...(r.ohttp ? { ohttp: r.ohttp } : {}) }
     try {
-      const { image, issuedAt } = await checkRoleAttestation(r.attestation, r.receipts ? r.receipts.map((receipt) => ({ ...shown, receipt })) : [shown], root)
+      const token = wholeAttestation(roles, role === 'v' ? 'release' : (role as 'a' | 'b' | 'intake'))
+      const { image, issuedAt } = await checkRoleAttestation(token, r.receipts ? r.receipts.map((receipt) => ({ ...shown, receipt })) : [shown], root)
       if (!(issuedAt <= opens)) return { role, image: null, problem: 'was attested after the stage opened' }
       return { role, image, problem: null }
     } catch (e) {

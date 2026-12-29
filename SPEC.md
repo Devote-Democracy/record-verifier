@@ -1,6 +1,6 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 27**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 28**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
@@ -942,6 +942,12 @@ Intake `"receipt"`, one of `receipts`. `checkStageAttestations` checks, for each
 - a production system image, booted securely, never open to debugging, on a processor that encrypts its memory;
 - it was issued before the stage opened.
 
+A manifest is one entry, and an entry holds at most 65,535 bytes, so a certificate that several roles' tokens carry MAY be written once: in place of
+one of its `x5c` strings, a token has `"<role>/<n>"`, the string at place `n` (from 0) of the `x5c` of that role's `attestation`, `<role>` being its name in
+`roles` (`a`, `b`, `intake`, `release`). That place MUST hold a certificate, not another such name. A checker puts the strings back in the header's text
+and changes nothing else, which gives the token as it was issued, before it checks anything (`wholeAttestation`; `shareCertificates` writes them). The
+claims are never shortened, so what reads only them reads either form.
+
 It gives the image that made each key, which section 21 judges. The token's own expiry is not a fault: it limits how long the token stands for a live
 machine, and this is a statement about the past. The issuer is trusted: whoever holds its keys can sign a false one. Manifests before draft 27 carry
 tokens without a chain, over keys the manifest doesn't show; for those `checkStageAttestations` says so, and they show nothing by themselves.
@@ -1712,6 +1718,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 28 (2026-12-29):** certificates that several roles' attestations carry may be written once (15.11): four whole ones don't fit in an entry. No
+  manifest had been written under draft 27, and no entry's form changes.
 - **Draft 27 (2026-12-29):** what a manifest's `attestation` must be for anyone to check it later, and how (15.11). No entry's form changes.
 - **Draft 26 (2026-12-29):** how a reader checks an anchor and what time it shows (7); a collective counts for a stage only by that stage's own
   `collectiveKeys`, said outright (17.1). No entry's form changes.

@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { ATTESTATION_ISSUER, checkStageAttestations, roleKeysNonce, type ShownKeys } from '../src/attested.ts'
+import { ATTESTATION_ISSUER, checkStageAttestations, roleKeysNonce, shareCertificates, wholeAttestation, type ShownKeys } from '../src/attested.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'attested-'))
 after(() => rmSync(dir, { recursive: true }))
@@ -52,6 +52,30 @@ const said = async (a: string) => (await checkStageAttestations(await manifest(a
 test('every role\'s keys are tied to the image that made them', async () => {
   const out = await checkStageAttestations(await manifest(token(await claims(A)), token(await claims(V))) as never, root)
   assert.deepEqual(out, (['a', 'b', 'intake', 'v'] as const).map((role) => ({ role, image: IMAGE, problem: null })))
+})
+
+test('certificates several tokens carry are written once, and put back exactly', async () => {
+  make('leaf2', 'mid', false)
+  const m = await manifest(token(await claims(A)), token(await claims(V), { chain: ['leaf2', 'mid', 'root'] }))
+  const whole = m.body.roles
+  const roles = shareCertificates(whole)
+  const x5c = (t: string) => JSON.parse(Buffer.from(t.split('.')[0]!, 'base64url').toString()).x5c as string[]
+  assert.equal(roles.a, whole.a, 'the first holds them')
+  assert.deepEqual([roles.b, roles.intake].map((r) => x5c(r.attestation)), [['a/0', 'a/1', 'a/2'], ['a/0', 'a/1', 'a/2']])
+  assert.deepEqual(x5c(roles.release!.attestation), [pem('leaf2'), 'a/1', 'a/2'], 'its own certificate stays')
+  for (const n of ['a', 'b', 'intake', 'release'] as const) assert.equal(wholeAttestation(roles, n), whole[n]!.attestation, n)
+  assert.ok(JSON.stringify(roles).length < JSON.stringify(whole).length * 0.7)
+  const checked = (r: object) => checkStageAttestations({ body: { ...m.body, roles: r } } as never, root)
+  assert.deepEqual(await checked(roles), await checked(whole))
+  assert.ok((await checked(roles)).every((r) => r.image === IMAGE))
+
+  const named = (x: string[]) => { const [h, ...rest] = roles.b.attestation.split('.'); return { ...roles, b: { ...roles.b, attestation: [b64u({ ...JSON.parse(Buffer.from(h!, 'base64url').toString()), x5c: x }), ...rest].join('.') } } }
+  for (const [x, why] of [[['a/3', 'a/1', 'a/2'], /not there/], [['intake/0', 'a/1', 'a/2'], /not there/], [['b/0', 'a/1', 'a/2'], /not there/], [['release/0', 'a/1', 'a/2'], /signature is wrong/]] as const) {
+    assert.match((await checked(named([...x])))[1]!.problem!, why, x[0])
+  }
+  // what can't be read or shared is left as it is
+  const odd = { a: { hpke: 'A', attestation: 'not a token' }, b: { hpke: 'B' }, intake: { hpke: 'C', attestation: token(await claims(I), { header: { x5c: undefined } }) } }
+  assert.deepEqual(shareCertificates(odd), odd)
 })
 
 test('a token that expired long ago still shows what it said then', async () => {
