@@ -1,6 +1,6 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 26**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 27**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
@@ -921,8 +921,8 @@ A stage under the bound record declares `schemes` `{ "record": "bound-record-v1"
   ```
   `hpke` is an X-Wing public key (1,216 bytes); A's, B's and Intake's are three different keys. A phone seals a ballot's halves
   to A and B (15.9) and its blob to Intake (15.10), and checks Intake's receipts against `receipts` and `quorum`. Each
-  `attestation` binds the role's public keys to the image that made them; it is evidence, and the instance list on Ethereum
-  supersedes it when that exists;
+  `attestation` binds the role's public keys to the image that made them (below); the machine list (section 21) says which images
+  may;
 - has none of the row schemes' fields (`groupRoots`, `encryption`, `admissionKeys`): who may vote is R's, through labels;
 - opens and closes on the hour, and runs at least 24 hours, since the account rules count hours and the cutoff falls in the
   last 24 (section 16);
@@ -931,6 +931,20 @@ A stage under the bound record declares `schemes` `{ "record": "bound-record-v1"
   own. A stage without that scheme has no `release`.
 
 `checkBoundManifest` checks what the schema can't: the schemes, the plan, the keys, the hours.
+
+**The attestations.** An `attestation` is a Confidential Space token (a JWT, RS256) that carries its certificate chain in its header (`x5c`), so
+it can be checked from the record alone for as long as the record lasts. One of its nonces (`eat_nonce`) is `H("role-keys", keys)`, hex (`H` as in
+15.12), where `keys` is what the manifest shows of the role's keys: `{ "role": "a" | "b" | "intake" | "v", "hpke" }`, with `"ohttp"` for Intake and V, and for
+Intake `"receipt"`, one of `receipts`. `checkStageAttestations` checks, for each role:
+- the chain ends in the issuer's root certificate, which the checker has from the issuer and never from the publisher; each certificate is signed
+  by the next, and was valid when the token was issued;
+- the signature, the issuer, and the nonce over the manifest's keys;
+- a production system image, booted securely, never open to debugging, on a processor that encrypts its memory;
+- it was issued before the stage opened.
+
+It gives the image that made each key, which section 21 judges. The token's own expiry is not a fault: it limits how long the token stands for a live
+machine, and this is a statement about the past. The issuer is trusted: whoever holds its keys can sign a false one. Manifests before draft 27 carry
+tokens without a chain, over keys the manifest doesn't show; for those `checkStageAttestations` says so, and they show nothing by themselves.
 
 ### 15.12 What the receipts state
 
@@ -1586,7 +1600,8 @@ the log: the contract is where they are read. They are written about once a day 
 checkpoints every witness has signed.
 
 **What this doesn't show.** The list doesn't judge an image: whoever holds the owner's key can list a bad one, and the 14 days are what
-lets people see it coming. `checkStageMachines` reads an attestation, it doesn't check its signature. A machine changed for another while
+lets people see it coming. `checkStageMachines` reads an attestation, it doesn't check it: `checkStageAttestations` does (15.11), and a checker
+needs both. A machine changed for another while
 the stage is open isn't in the manifest. The registry's image isn't either.
 
 ## 22. Proofs by draw (`proof-draw-v1`)
@@ -1697,6 +1712,7 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 27 (2026-12-29):** what a manifest's `attestation` must be for anyone to check it later, and how (15.11). No entry's form changes.
 - **Draft 26 (2026-12-29):** how a reader checks an anchor and what time it shows (7); a collective counts for a stage only by that stage's own
   `collectiveKeys`, said outright (17.1). No entry's form changes.
 - **Draft 25 (2026-12-29):** proofs by draw (section 22): scheme `proof-draw-v1`, the manifest's `proof`, and the entries `draw`, `drawResult` and `proof`. An `aggregation` receipt

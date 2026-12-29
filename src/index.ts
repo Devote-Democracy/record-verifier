@@ -61,6 +61,7 @@ export {
   PROOF_DRAW_SCHEME, PROOF_DAYS, DRAW_DAYS, usesProofDraw, checkProofField, drawBeacon, drawScore, drawSize, drawnFrom, drawPool, leastDraw, buildDrawResult, checkDrawResult, receiptsOf,
   hasAllReceipts, checkDraws, type ProofRule, type DrawBody, type DrawResultBody, type ProofBody, type Pooled, type StageProof, type DrawChecks,
 } from './draw.ts'
+export { ATTESTATION_ISSUER, attestationClaims, checkRoleAttestation, checkStageAttestations, roleKeysNonce, type AttestedRole, type ShownKeys } from './attested.ts'
 export { witnessedTimes } from './witnessed.ts'
 export { anchorChecker, publicChains, otsBlocks, readBitcoinHeader, type AnchorBody, type AnchorCheck, type AnchoredLog, type PublicChains } from './anchors.ts'
 export { cutoffSourceFetcher, CutoffNotReady, DEFAULT_DRAND, DEFAULT_BITCOIN, DEFAULT_ETH_RPC, type CutoffSourceConfig, type CutoffSources } from './cutoff_sources.ts'
