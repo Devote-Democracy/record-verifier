@@ -1,6 +1,6 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 28**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 29**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
@@ -1021,8 +1021,11 @@ Its members:
   they are the ones its earlier entries made is **not** proven: it is the word of the registry's attested code, and of A's, which stops at any difference from its own copy. A checker
   shows it. It MUST refuse the receipt:
   - if the stage isn't its bill's first, or opened before `restated`;
-  - if the record's first `standing-v1` stage opened at or before `restated`: instructions from before it aren't in the accounts;
   - if an earlier receipt without `from.accounts` has another `from.head`. All proofs of a record start at one place.
+
+  If the record's first `standing-v1` stage opened at or before `restated`, someone could have given an instruction before it, and the accounts don't say so. The
+  program refuses any instruction that arrived before the restatement, so A can only leave one out, and MUST NOT: it asks for no proof if it holds one. That there was
+  none is A's word, and a checker shows that too. `to.lanes` is never `null` in such a receipt, by the rule on `lanes` below.
 - `accounts` is the hash of every account as the closing tick leaves it, without anything a ballot wrote, and of the place in the log; `bill` is the hash of the bill's carried
   ballots, bound to `accounts`. All are salted, so none confirms a guess. What the bytes under them are is the program's own business: a checker
   only compares hashes.
@@ -1048,6 +1051,7 @@ never applied.
 - That a ballot A was sent is there at all, or that `at` is when it arrived. Both are the word of A's and Intake's attested code. A voter's own check shows a ballot missing (14.7), and its late
   mark.
 - That a leaf's `sealed` view and chain key are right: only the voter can tell, and its check fails if they aren't.
+- That nobody gave an instruction before a restatement that came after the first `standing-v1` stage opened. It is A's word.
 - That a part another stage carried is there. The delegation tree of the stage that carried it shows it, and that stage's receipt is over that tree, but nothing compares
   the two proofs' instructions. Leaving one out rests on A's attested code.
 - The vote-follower counts (17.5), which are A's word.
@@ -1130,7 +1134,8 @@ form, the registry writes every account once:
   MUST refuse a bill that is already open there, or in a later stage: the accounts say which device votes now, and not which ones voted before. So a bill
   open at the restatement is never proven, in any of its stages. A ballot that arrived before the restatement for a bill that opens after it
   counts by the accounts in it, and only from the voting device they name; A does the same.
-- A log MUST NOT be restated once a `standing-v1` stage takes instructions, since they aren't in the accounts.
+- A log SHOULD be restated before the first `standing-v1` stage opens. It may be later as long as nobody has given an instruction (17.3): instructions aren't in the
+  accounts, so one from before the restatement means no proof can ever start there. The registry can't know, since it never sees one; A says whether it holds any.
 - A log that is in the committed form from its first entry needs none, and has none.
 
 `proof/src/rlog.rs` reads the committed form; `tests/vectors/rlog-v2.json` is a log the registry's own code wrote.
@@ -1718,6 +1723,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 29 (2026-12-29):** the registry's log may be restated after the first `standing-v1` stage opened, as long as nobody has given an instruction: a checker takes a
+  proof that starts there and says whose word that is (15.12, 15.14). No entry's form and no journal changes, and no stage has published a receipt.
 - **Draft 28 (2026-12-29):** certificates that several roles' attestations carry may be written once (15.11): four whole ones don't fit in an entry. No
   manifest had been written under draft 27, and no entry's form changes.
 - **Draft 27 (2026-12-29):** what a manifest's `attestation` must be for anyone to check it later, and how (15.11). No entry's form changes.

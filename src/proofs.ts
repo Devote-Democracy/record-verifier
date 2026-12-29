@@ -125,11 +125,16 @@ export type SelectionFacts = {
   received: Pick<ReceivedBody, 'root' | 'shardBits' | 'leafCount'>; tally: Pick<TallyBody, 'result' | 'reason' | 'valid' | 'invalid' | 'beacon' | 'commitments'>
 }
 
+/** The proof starts at a restatement from after the first stage that takes instructions opened: that nobody had given one by then is A's word. */
+export const earlyInstructions = (j: SelectionJournal, standingSince: string | null): boolean =>
+  j.restated !== undefined && standingSince !== null && Date.parse(standingSince) / HOUR <= j.restated
+
 /**
  * Reads a `selection` receipt's journal against the record: the stage, its beacon, its `received` root, what was counted, and that
  * the registry's log it read is the one the record's `registry` entries fix. `heads` are those entries' heads, in the record's order. `earlier` are the
  * journals of stages already checked: a proof that doesn't start at the log's start, or at its restatement, must go on from one of them, and a
- * bill's later stage from the proof of the stage before it. Where one starts at a restatement (`restated`), its accounts are the registry's word: say so. `held` isn't in the record: show it if it isn't 0.
+ * bill's later stage from the proof of the stage before it. Where one starts at a restatement (`restated`), its accounts are the registry's word: say so; and if a stage took instructions by then, that none
+ * had been given is A's (`earlyInstructions`). `held` isn't in the record: show it if it isn't 0.
  */
 export async function checkSelection(journal: Uint8Array, facts: SelectionFacts, heads: string[], earlier: SelectionJournal[]): Promise<{ journal: SelectionJournal | null; problems: string[] }> {
   let j: SelectionJournal
@@ -156,8 +161,6 @@ export async function checkSelection(journal: Uint8Array, facts: SelectionFacts,
     if ((j.from.head === GENESIS_HEAD) !== (j.restated === undefined)) problems.push('it starts from nothing in the middle of the registry\'s log')
     if (j.restated !== undefined) {
       if (hour(facts.opensAt) < j.restated) problems.push('the stage opened before the restatement it starts at')
-      // whoever had an instruction then would be counted as if they had none
-      if (facts.standingSince !== null && hour(facts.standingSince) <= j.restated) problems.push('it starts at a restatement after the first stage that takes standing instructions')
     }
     // a second place to start would be a second chance to say what the accounts are
     if (earlier.some((e) => e.from.accounts === null && e.from.head !== j.from.head)) problems.push('it starts at another place in the registry\'s log than an earlier receipt')

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { checkSelection, delegationFacts, journalBytes, type DelegationFacts, type SelectionFacts, type SelectionJournal } from '../src/index.ts'
+import { checkSelection, delegationFacts, earlyInstructions, journalBytes, type DelegationFacts, type SelectionFacts, type SelectionJournal } from '../src/index.ts'
 
 const at = (name: string) => readFileSync(new URL(`./vectors/${name}`, import.meta.url))
 type Root = { root: string; shardBits: number; leafCount: number }
@@ -130,9 +130,13 @@ test('a proof may start at the registry\'s restatement, once it has one, for sta
   for (const wrong of [1.5, '46', null]) assert.match(await check(first, { restated: wrong as number }), /not a selection's/)
   const next = stages.find((s) => parsed(s).from.accounts !== null)!
   assert.match(await check(next, { restated }), /not a selection's/)
-  // instructions from before it would be lost
-  assert.match(await check(first, {}, { standingSince: iso(restated!) }), /standing instructions/)
-  assert.doesNotMatch(await check(first, {}, { standingSince: iso(restated! + 1) }), /restatement/)
+  // a stage took instructions before the restatement: that nobody had given one is A's word, and the proof must read them from there on
+  const lanes = { to: { ...parsed(first).to, lanes: 'ab'.repeat(32) } }
+  assert.equal(await check(first, lanes, { standingSince: iso(restated!) }), '')
+  assert.match(await check(first, { to: { ...parsed(first).to, lanes: null } }, { standingSince: iso(restated!) }), /leaves out the standing instructions/)
+  assert.deepEqual([restated!, restated! + 1].map((h) => earlyInstructions(parsed(first), iso(h))), [true, false])
+  assert.equal(earlyInstructions(parsed(first), null), false)
+  assert.equal(earlyInstructions({ ...parsed(first), restated: undefined } as never, iso(0)), false)
   // one place to start for the whole record
   const elsewhere = [{ ...parsed(first), from: { ...from, head: heads[0]! } }]
   assert.match(await check(first, {}, {}, heads, elsewhere), /another place/)

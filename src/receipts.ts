@@ -4,7 +4,7 @@ import { checkCutoff, type CutoffBody } from './cutoff.ts'
 import { checkDraws, receiptsOf, usesProofDraw, type StageProof } from './draw.ts'
 import { countingStances, type CollectiveBody, type StanceBody, type Witnessed } from './deleg.ts'
 import { sha256 } from './hash.ts'
-import { checkSelection, delegationFacts, expectedJournals, journalBytes, type AggregationJournal, type SelectionFacts, type SelectionJournal } from './proofs.ts'
+import { checkSelection, delegationFacts, earlyInstructions, expectedJournals, journalBytes, type AggregationJournal, type SelectionFacts, type SelectionJournal } from './proofs.ts'
 import type { LoggedEntry } from './recount.ts'
 import { registryHeads } from './registry.ts'
 import { disclosureOf, tablePlanOf, type TallyBody, type TallyReceipt, type TallyScheme } from './tally.ts'
@@ -132,6 +132,7 @@ export async function checkReceipts(entries: LoggedEntry[], o: ReceiptChecks): P
       earlier.push(r.journal)
       if (r.journal.held) x.notes.push(`the registry says it was down as the stage closed, and held it open ${r.journal.held} hour(s) more`)
       if (r.journal.restated !== undefined) x.notes.push('the proofs start where the registry wrote every account down again: what the accounts were then is its word')
+      if (earlyInstructions(r.journal, since)) x.notes.push('votes could already be given to collectives by then: that nobody had is the word of the counting machine\'s code')
     })
   }
 
