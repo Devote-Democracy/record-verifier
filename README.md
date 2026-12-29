@@ -25,6 +25,7 @@ This package is the **specification** of that record ([SPEC.md](SPEC.md)), its *
 | A `prio3-bound-v1` or `prio3-bound-sha256-v1` result: the table plan, carries, totals, tables, the disclosure rules, the marginals | `checkTallyStage`, `checkTallyBody` |
 | Prio3Histogram of draft-irtf-cfrg-vdaf-22, dependency-free, checked against the draft's vectors; with SHA-256 as its hash, against ours | `Prio3Histogram` |
 | The two halves of a ballot (SPEC 15.9): their encoding, padding, the voting key's signature, the checks on arrival | `makeHalves`, `padHalf`, `arriveA`, `arriveB` |
+| Anchors (SPEC 7): that the log's checkpoints are in Bitcoin and Ethereum, and since when, from this log's entries, block headers and transactions | `anchorChecker`, `publicChains` |
 | Proofs by draw (SPEC 22): which results public randomness picks to be proven, and where each stage stands; `tool/check-cutoff.mjs draw` checks the randomness against public sources | `checkDraws`, `buildDrawResult`, `drawnFrom` |
 | The hidden cutoff (SPEC 16): T and the beacon from drand, Ethereum and Bitcoin after P; `tool/check-cutoff.mjs` rebuilds them from public sources | `buildCutoff`, `checkCutoff`, `cutoffBeacon` |
 | A bound-record stage's manifest (SPEC 15.11): its schemes, roles' keys, plan and hours; Appendix A's ladders as data | `checkBoundManifest`, `GB_LADDERS`, `BOUND_SCHEMES` |
@@ -52,6 +53,7 @@ npx record-verify recount --base <tiles URL> --key <log verifier key> --manifest
 npx record-verify received --base <tiles URL> --key <log verifier key> --manifest <leaf index> --audit
 npx record-verify check    --base <tiles URL> --key <log verifier key> --manifest <leaf index> --record <file> --label-secret-file <file>
 npx record-verify tally    --base <tiles URL> --key <log verifier key> --manifest <leaf index>
+npx record-verify anchors  --base <tiles URL> --key <log verifier key>
 npx record-verify receipts --base <tiles URL> --key <log verifier key> --prover <path to count_prover>
 ```
 

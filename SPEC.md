@@ -265,6 +265,17 @@ change it. `anchor.checkpoint.noteSha256` is this value.
 - **`ethereum-l1-v1`:** an Ethereum mainnet transaction whose input data is `0x` followed by that value.
   The anchor gives chain id, transaction hash and block number.
 
+An anchor shows that the log's first `size` entries stood as they do by the time of a block. A verifier MUST check that:
+1. `size` is at most the anchor's own index, `rootHash` is this log's root at `size`, and `noteSha256` is the hash of
+   `<origin>\n<size>\n<base64 root>\n`;
+2. the proof is of `noteSha256`, and leads to the Merkle root of a Bitcoin block, or the transaction's input is `0x` followed by it;
+3. the block is in the chain. For Bitcoin, the header's double SHA-256 has at least 76 leading zero bits, which every block since
+   2022 has: making up a header would cost what mining a block does. For Ethereum, the transaction succeeded, by at least two
+   nodes of different operators and with none that says otherwise. A node that doesn't have an old transaction says nothing.
+
+The time is the header's `time` field, or the Ethereum block's `timestamp`. A Bitcoin miner may set it up to two hours ahead, so
+nothing here depends on it more finely than that.
+
 ## 8. Disclosure and reveal
 
 At close, the enclave chooses for every counted row the level at which each field is published. It may

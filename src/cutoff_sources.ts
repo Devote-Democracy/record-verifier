@@ -35,23 +35,33 @@ export const DEFAULT_BITCOIN = ['https://mempool.space/api', 'https://blockstrea
 const REQUEST_MS = 20_000
 const RETRY_MS = 500
 
+type Get = (url: string, init?: RequestInit) => Promise<Response>
+export const retrying = (f: typeof fetch): Get => async (url, init) => {
+  // one that never answers must not hold up the others
+  const once = async () => {
+    const res = await f(url, { signal: AbortSignal.timeout(REQUEST_MS), ...init })
+    if (!res.ok) throw new Error(`${url}: ${res.status}`)
+    return res
+  }
+  // a search is a few dozen requests: one hiccup shouldn't lose a provider
+  try { return await once() } catch { await new Promise((r) => setTimeout(r, RETRY_MS)) }
+  return once()
+}
+
+let id = 0
+export const jsonRpc = (get: Get) => async (url: string, method: string, params: unknown[]): Promise<any> => {
+  const r = (await (await get(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) })).json()) as { result?: any; error?: { message: string } }
+  if (r.error) throw new Error(`${method}: ${r.error.message}`)
+  return r.result
+}
+
 export function cutoffSourceFetcher(c: CutoffSourceConfig) {
   const f = c.fetch ?? fetch
   const ethRpcs = [...new Set(typeof c.ethRpc === 'string' ? [c.ethRpc] : c.ethRpc)]
   if (ethRpcs.length === 0) throw new TypeError('name at least one Ethereum endpoint')
   const drandMirrors = c.drand ?? DEFAULT_DRAND
   const btcApis = c.bitcoin ?? DEFAULT_BITCOIN
-  const get = async (url: string, init?: RequestInit) => {
-    // one that never answers must not hold up the others
-    const once = async () => {
-      const res = await f(url, { signal: AbortSignal.timeout(REQUEST_MS), ...init })
-      if (!res.ok) throw new Error(`${url}: ${res.status}`)
-      return res
-    }
-    // a search is a few dozen requests: one hiccup shouldn't lose a provider
-    try { return await once() } catch { await new Promise((r) => setTimeout(r, RETRY_MS)) }
-    return once()
-  }
+  const get = retrying(f)
 
   async function drand(round: number) {
     if (drandRoundTime(round) > Date.now() / 1000) throw new CutoffNotReady(`drand round ${round} isn't out yet`)
@@ -60,12 +70,7 @@ export function cutoffSourceFetcher(c: CutoffSourceConfig) {
     return { round, signature: got[0]!.signature }
   }
 
-  let id = 0
-  async function rpc(url: string, method: string, params: unknown[]) {
-    const r = (await (await get(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }) })).json()) as { result?: any; error?: { message: string } }
-    if (r.error) throw new Error(`${method}: ${r.error.message}`)
-    return r.result
-  }
+  const rpc = jsonRpc(get)
   async function ethBlock(url: string, n: number | 'finalized') {
     const b = await rpc(url, 'eth_getBlockByNumber', [typeof n === 'number' ? '0x' + n.toString(16) : n, false])
     return { number: Number(b.number), hash: String(b.hash), timestamp: Number(b.timestamp) }

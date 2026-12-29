@@ -8,6 +8,7 @@
  *   record-verify check    --base <url> --key <verifier key> --manifest <leaf index> --record <file>
  *                          (--label-secret-file <file> | --chain-key-file <file>) [--device-epoch <n>]
  *   record-verify tally    --base <url> --key <verifier key> --manifest <leaf index>
+ *   record-verify anchors  --base <url> --key <verifier key>
  *   record-verify receipts --base <url> --key <verifier key> --prover <path to count_prover> [--manifest <leaf index>]
  *
  * recount is for reveal-and-count-v1 stages. A bound-record-v1 stage publishes nothing per ballot:
@@ -18,6 +19,8 @@
  * selected, each was checked, and the published numbers are their sum. It needs a RISC Zero verifier: count_prover, which you
  * build from this repository (`cargo build --release` in proof/zkvm; proof/README.md says how to check the programs in it).
  *
+ * anchors checks that the log's checkpoints are fixed in Bitcoin and Ethereum, and since when (section 7). It asks public explorers and nodes.
+ *
  * --base is where the log's tiles are served (the record's public bucket or a mirror).
  * --key is the log's published verifier key (name+keyid+base64).
  */
@@ -26,7 +29,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkDraws, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
+import { anchorChecker, auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkDraws, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseVerifierKey, publicChains, recountStage, shardOf, tablePlanOf, usesBoundRecord } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
@@ -37,14 +40,15 @@ const { positionals, values } = parseArgs({
   },
 })
 const command = positionals[0]
-if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check', 'tally', 'receipts'].includes(command)) {
-  console.error('usage: record-verify <log|recount|received|check|tally|receipts> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
+if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check', 'tally', 'anchors', 'receipts'].includes(command)) {
+  console.error('usage: record-verify <log|recount|received|check|tally|anchors|receipts> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
   process.exit(2)
 }
 
 const logKey = await parseVerifierKey(values.key)
 const fetcher = httpFetcher(values.base)
 const log = await readLog(fetcher, logKey, values.origin ?? LOG_ORIGIN)
+const anchors = anchorChecker({ origin: log.checkpoint.origin, entries: log.entries, leafHashes: log.leafHashes }, publicChains())
 console.log(`Checkpoint verified: ${log.checkpoint.origin}, ${log.checkpoint.size} entries; every entry is canonical, valid and hashes to the signed root.`)
 
 if (command === 'log') {
@@ -64,6 +68,15 @@ if (command === 'log') {
   if (tally?.result === 'counted') console.log(`Counted: ${tally.valid} valid, ${tally.invalid} invalid. Totals: ${JSON.stringify(tally.totals)}. Marginals: ${tally.marginals}.`)
   else if (tally) console.log(`No result: ${tally.reason}.`)
   process.exit(issues.some((i) => i.severity === 'error') ? 1 : 0)
+} else if (command === 'anchors') {
+  let bad = 0, covered = 0
+  for (const i of anchors.anchors) {
+    const a = await anchors.check(i)
+    if (a.problem) { bad++; console.log(`  error (#${i}, ${a.scheme}): ${a.problem}`) }
+    else { covered = Math.max(covered, a.size); console.log(`  #${i}: the first ${a.size} entries are in ${a.scheme === 'ethereum-l1-v1' ? 'Ethereum' : 'Bitcoin'} since ${a.at}`) }
+  }
+  console.log(`${anchors.anchors.length - bad} of ${anchors.anchors.length} anchors hold. The first ${covered} of ${log.checkpoint.size} entries are fixed in a public chain.`)
+  process.exit(bad ? 1 : 0)
 } else if (command === 'receipts') {
   if (!values.prover) { console.error('receipts needs --prover <path to count_prover> (see the file header)'); process.exit(2) }
   const prover = values.prover
@@ -72,6 +85,7 @@ if (command === 'log') {
   let results
   try {
     results = await checkReceipts(log.entries, {
+      anchoredAt: anchors.anchoredAt,
       ...(values.manifest ? { manifests: [manifestIndex()] } : {}),
       async fetch(uri) {
         if (!/^https:\/\//.test(uri)) return fetcher(uri)
@@ -95,7 +109,7 @@ if (command === 'log') {
     for (const p of r.problems) console.log(`  error: ${p}`)
     for (const n of r.notes) console.log(`  note: ${n}`)
   }
-  const draws = await checkDraws(log.entries)
+  const draws = await checkDraws(log.entries, { anchoredAt: anchors.anchoredAt })
   for (const p of draws.problems) console.log(`Draws: error: ${p}`)
   for (const n of draws.notes) console.log(`Draws: note: ${n}`)
   process.exit(results.some((r) => r.problems.length) || draws.problems.length ? 1 : 0)
