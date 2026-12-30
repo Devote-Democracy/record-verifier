@@ -524,6 +524,12 @@ key epoch.
 8. Otherwise the verdict is **late** if `late`, else **coercion-note** if `coercionNote`, else
    **received**.
 
+**A ballot sent without a receipt.** An answer from Intake can be lost after it took the ballot, so a device keeps each
+ballot's record before sending it, sends the same sealed ballot again when no answer comes, and tells the voter when it still
+doesn't know. When the last ballot has no receipt and its record reads **fail**, the device reads the record before it, back to
+the newest ballot that has a receipt (or to a record with no ballot), and takes the first reading that isn't **fail**. A ballot
+with a receipt is never passed over: Intake signed for it, so its absence is a fault.
+
 | Verdict | Meaning | A pass? |
 |---|---|---|
 | `received` | The record's ballot is the last one received from this key, before the cutoff | Yes |
