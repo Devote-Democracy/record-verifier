@@ -81,7 +81,7 @@ if (command === 'log') {
     const said = s.state === 'upcoming' ? `opens ${s.opensAt}`
       : s.state === 'open' ? `open until ${s.closesAt}${lock}`
       : s.state === 'counted' || s.state === 'no-result' ? `${s.state === 'counted' ? 'counted' : 'no result'} (#${s.entries.tally})`
-      : `closed ${s.waitingHours} hours ago, waiting ${waits[s.state]}`
+      : `closed ${s.waitingHours} hours ago, ${s.heldBack ? 'held back: its rules publish the result only with its proofs' : `waiting ${waits[s.state]}`}`
     console.log(`#${s.manifest} ${s.title} · ${s.stage}: ${said}${s.proof ? `; ${proofState(s.proof)}` : ''}`)
   }
   for (const p of draws.problems) console.log(`Draws: error: ${p}`)

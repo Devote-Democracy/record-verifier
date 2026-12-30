@@ -1,5 +1,5 @@
 import { CUTOFF_SCHEME } from './cutoff.ts'
-import type { StageProof } from './draw.ts'
+import { usesProofDraw, type StageProof } from './draw.ts'
 import type { LoggedEntry } from './recount.ts'
 import type { TallyBody } from './tally.ts'
 
@@ -24,6 +24,11 @@ export type StageProgress = {
   entries: Partial<Record<'cutoff' | 'received' | 'tally' | 'proof', number>>
   /** Where its proof stands, once its result is out (section 22). */
   proof?: StageProof
+  /**
+   * It waits for its result, and its rules publish that only with its proofs: a bound-record stage from before proofs by draw (section 22). Without
+   * them it never comes, and no deadline is broken.
+   */
+  heldBack?: true
   /** Closed for this many hours, with a state that waits for an entry. The record sets no deadline before the proof's: a reader judges. */
   waitingHours?: number
 }
@@ -59,6 +64,7 @@ export function stageProgress(entries: LoggedEntry[], proofs: StageProof[] = [],
       ...(body['stanceLockAt'] ? { stanceLockAt: body['stanceLockAt'] as string } : {}),
       closesAt, state, entries: its,
       ...(proof && its.tally !== undefined ? { proof } : {}),
+      ...(state === 'tally' && schemes?.['record'] && !usesProofDraw({ schemes }) ? { heldBack: true as const } : {}),
       ...(['cutoff', 'received', 'tally'].includes(state) ? { waitingHours: Math.floor((now - Date.parse(closesAt)) / HOUR) } : {}),
     }
   })

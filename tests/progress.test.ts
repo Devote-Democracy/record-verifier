@@ -33,6 +33,19 @@ test('a vote is followed from before it opens to its proof', async () => {
   assert.deepEqual([s.get(m)!.entries.tally, s.get(m)!.stanceLockAt, s.get(other)!.state, s.get(other)!.entries], [t, '2027-01-07T14:00:00Z', 'open', {}])
 })
 
+test('a bound record from before proofs by draw waits for its proofs: held back, once everything before that is there', async () => {
+  const old = { record: 'bound-record-v2', cutoff: 'hidden-cutoff-v1' }
+  const m = manifest('2027-01-10T14:00:00Z', { schemes: old }), drawn = manifest('2027-01-10T14:00:00Z', { schemes: { ...old, proof: 'proof-draw-v1' } })
+  const held = async (now = '2027-01-10T20:00:00Z') => { const s = await at(now); return [m, drawn].map((x) => [s.get(x)!.state, s.get(x)!.heldBack]) }
+  assert.deepEqual(await held('2027-01-10T13:00:00Z'), [['open', undefined], ['open', undefined]])
+  for (const x of [m, drawn]) add('cutoff', { manifest: x })
+  assert.deepEqual(await held(), [['received', undefined], ['received', undefined]])
+  for (const x of [m, drawn]) add('received', { manifest: x })
+  assert.deepEqual(await held(), [['tally', true], ['tally', undefined]])
+  for (const x of [m, drawn]) add('tally', { manifest: x, result: 'counted', receipts: [] })
+  assert.deepEqual(await held(), [['counted', undefined], ['counted', undefined]])
+})
+
 test('a stage without a hidden cutoff waits for none, and one with no result says so', async () => {
   const plain = manifest('2027-01-10T14:00:00Z', { schemes: {} }), none = manifest('2027-01-10T14:00:00Z')
   add('tally', { manifest: none, result: 'none', reason: 'below-k', receipts: [] })
