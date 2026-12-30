@@ -46,12 +46,50 @@ pub fn file(receipt: &Receipt) -> std::result::Result<Vec<u8>, Failed> {
     borsh::to_vec(receipt).map_err(|e| Failed::Prover(e.to_string()))
 }
 
-/// Checks a receipt file against one of these programs and returns its journal.
-pub fn check(name: &str, file: &[u8]) -> Result<Vec<u8>> {
+/// Checks a receipt file against the program of that statement, or one that was it before (`../programs/PAST_IMAGE_IDS`). Returns the image id it
+/// holds under and its journal.
+pub fn check(name: &str, file: &[u8]) -> Result<(String, Vec<u8>)> {
+    held(&accepted(name)?, file)
+}
+
+/// The ids a statement's receipts are taken under, the program's own first.
+pub fn accepted(name: &str) -> Result<Vec<Digest>> {
     let program = Program::named(name).ok_or("no such statement")?;
+    let mut ids = vec![program.id];
+    for (statement, id, _) in past(include_str!("../../programs/PAST_IMAGE_IDS"))? {
+        if statement == name {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// The programs the record used before: `<statement> <image id> <the commit whose source builds it>` on a line, `#` before a remark.
+pub fn past(list: &str) -> Result<Vec<(&str, Digest, &str)>> {
+    let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let digest = |s: &str| Digest::from(std::array::from_fn::<u8, 32, _>(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).expect("hex")));
+    list.lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| match l.split(' ').collect::<Vec<_>>()[..] {
+            [name @ ("selection" | "aggregation" | "publish"), id, commit] if hex(id, 64) && hex(commit, 40) => Ok((name, digest(id), commit)),
+            _ => Err(format!("not a past program: {l}")),
+        })
+        .collect()
+}
+
+/// Which of these programs a receipt file is a proof by, and its journal.
+pub fn held(ids: &[Digest], file: &[u8]) -> Result<(String, Vec<u8>)> {
     let receipt: Receipt = borsh::from_slice(file).map_err(|e| format!("not a receipt: {e}"))?;
-    receipt.verify(program.id).map_err(|e| format!("the receipt doesn't hold: {e}"))?;
-    Ok(receipt.journal.bytes)
+    let mut why = String::from("no program to check it against");
+    for id in ids {
+        match receipt.verify(*id) {
+            Ok(()) => return Ok((id.to_string(), receipt.journal.bytes)),
+            // the program's own answer is the one to tell
+            Err(e) if *id == ids[0] => why = e.to_string(),
+            Err(_) => {}
+        }
+    }
+    Err(format!("the receipt doesn't hold: {why}"))
 }
 
 pub struct Program {

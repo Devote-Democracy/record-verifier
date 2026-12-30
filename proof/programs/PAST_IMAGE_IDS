@@ -1,0 +1,3 @@
+# Programs the record used before those in IMAGE_IDS, whose receipts still count: <statement> <image id> <commit>, one to a line. The commit's
+# source builds the program: `git checkout <commit>`, then `./programs.sh check` in proof/. When the programs change, the old ids are added
+# here, unless a fault was found in one: its receipts then no longer check, on purpose.

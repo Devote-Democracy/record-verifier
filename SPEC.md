@@ -770,7 +770,8 @@ A **receipt's file** is the Borsh encoding of a `risc0-zkvm` 3.2 `Receipt`, a su
 size of the stage. `sha256` is over the file's bytes. `uri` is an `https` URL, or a path under the log's own address, where its tiles and
 its shards are (14.4); the files go up before the `tally` entry. To check one, compare its hash, verify it against the image id you
 built yourself (`count_prover check` in `proof/zkvm`), then compare its journal as 15.12 says. The `imageId` in the entry only says which
-build to use: it proves nothing.
+build to use: it proves nothing. The programs change now and then, and a receipt stands under the ones it was made with: the reference keeps the ids of
+earlier programs with the commit whose source builds each (`proof/programs/PAST_IMAGE_IDS`), and takes no receipt under any other.
 
 **Under `proof-draw-v1`** (section 22) `receipts` MUST be empty: the entry goes out as soon as the count is done, and a stage's receipts come later, in a
 `proof` entry. What follows about receipts is for stages without that scheme.

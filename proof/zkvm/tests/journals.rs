@@ -6,7 +6,7 @@ mod common;
 
 use common::{input, part, publishing, text, vectors};
 use count_proof::aggregation::Role;
-use count_prover::Program;
+use count_prover::{accepted, past, Program};
 
 fn run(name: &str, input: &impl serde::Serialize) -> Result<String, String> {
     let (journal, _) = Program::named(name).unwrap().run(&postcard::to_stdvec(input).unwrap())?;
@@ -44,4 +44,22 @@ fn what_a_statement_refuses_has_no_run_to_prove() {
 fn the_ids_are_the_published_ones() {
     let ids = ["selection", "aggregation", "publish"].map(|n| format!("{n} {}\n", Program::named(n).unwrap().image_id())).concat();
     assert_eq!(ids, include_str!("../../programs/IMAGE_IDS"));
+}
+
+#[test]
+fn programs_of_before_are_a_list_of_ids_and_commits() {
+    let (id, commit) = ("ab".repeat(32), "0".repeat(40));
+    let list = format!("# a remark\n\nselection {id} {commit}\npublish {id} {commit}\n");
+    let read: Vec<_> = past(&list).unwrap().into_iter().map(|(n, i, c)| (n, i.to_string(), c)).collect();
+    assert_eq!(read, [("selection", id.clone(), commit.as_str()), ("publish", id.clone(), commit.as_str())]);
+    for bad in [format!("selection {id}"), format!("count {id} {commit}"), format!("selection {} {commit}", &id[1..]), format!("selection {id} main")]
+    {
+        assert!(past(&bad).is_err(), "{bad}");
+    }
+    // the list as it stands reads, and names no program in use
+    for name in ["selection", "aggregation", "publish"] {
+        let ids = accepted(name).unwrap();
+        assert_eq!(ids[0].to_string(), Program::named(name).unwrap().image_id());
+        assert!(!ids[1..].contains(&ids[0]), "{name}");
+    }
 }

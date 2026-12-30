@@ -104,7 +104,6 @@ if (command === 'log') {
 } else if (command === 'receipts') {
   if (!values.prover) { console.error('receipts needs --prover <path to count_prover> (see the file header)'); process.exit(2) }
   const prover = values.prover
-  const ids = new Map(execFileSync(prover, ['ids'], { encoding: 'utf8' }).trim().split('\n').map((l) => l.split(' ') as [string, string]))
   const dir = mkdtempSync(join(tmpdir(), 'record-verify-'))
   let results
   try {
@@ -123,7 +122,10 @@ if (command === 'log') {
         writeFileSync(path, file)
         let said: string
         try { said = execFileSync(prover, ['check', statement, path], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) } catch (e) { throw new Error(String((e as { stderr?: string }).stderr ?? e).trim()) }
-        return { journal: new TextEncoder().encode(said.replace(/\n$/, '')), imageId: ids.get(statement)! }
+        // the program it is a proof by, then its journal
+        const [, imageId, journal] = /^([0-9a-f]{64})\n([^]*?)\n?$/.exec(said) ?? []
+        if (!imageId) throw new Error('count_prover is from another version than this command: build it again')
+        return { journal: new TextEncoder().encode(journal!), imageId }
       },
     })
   } finally { rmSync(dir, { recursive: true }) }

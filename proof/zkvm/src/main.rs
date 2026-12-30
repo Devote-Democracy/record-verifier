@@ -1,5 +1,6 @@
-//! - `count_prover check <statement> <receipt>`: checks a stage's receipt file and prints its journal. For anyone.
-//! - `count_prover ids`: the programs' image ids.
+//! - `count_prover check <statement> <receipt>`: checks a stage's receipt file and prints the image id of the program it is a proof by, then its
+//!   journal. For anyone. It takes the programs the record uses now and those it used before (`programs/PAST_IMAGE_IDS`), and no others.
+//! - `count_prover ids`: the image ids of the programs in use.
 //! - `count_prover answer <statement> <seconds>`: proves a job, on its standard input and output. In: two parts, each behind its length
 //!   (big-endian u32), the statement's input and what an earlier try had done (or nothing). Out: messages, a byte for the kind and then a
 //!   part: 0, what is done so far, about every so many seconds, to be kept for a next try; 1, the answer. Exit code 2 if the statement
@@ -23,7 +24,8 @@ fn main() -> Result<(), String> {
             }
         }
         ["check", name, file] => {
-            let journal = check(name, &std::fs::read(file).map_err(|e| e.to_string())?)?;
+            let (id, journal) = check(name, &std::fs::read(file).map_err(|e| e.to_string())?)?;
+            println!("{id}");
             println!("{}", String::from_utf8_lossy(&journal));
         }
         ["answer", name, seconds] => {
