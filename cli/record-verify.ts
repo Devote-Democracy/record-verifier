@@ -3,6 +3,7 @@
  * record-verify: check the Devote Public Record from the command line.
  *
  *   record-verify log      --base <url> --key <verifier key>
+ *   record-verify stages   --base <url> --key <verifier key>
  *   record-verify recount  --base <url> --key <verifier key> --manifest <leaf index>
  *   record-verify received --base <url> --key <verifier key> --manifest <leaf index> [--audit]
  *   record-verify check    --base <url> --key <verifier key> --manifest <leaf index> --record <file>
@@ -11,6 +12,7 @@
  *   record-verify anchors  --base <url> --key <verifier key>
  *   record-verify receipts --base <url> --key <verifier key> --prover <path to count_prover> [--manifest <leaf index>] [--witness <witness key>]
  *
+ * stages says where each vote is up to: open, closed and waiting for which entry, or its result and whether that is proven yet.
  * recount is for reveal-and-count-v1 stages. A bound-record stage publishes nothing per ballot:
  * received checks its rules (and with --audit fetches every shard and checks it against the root),
  * and check reads your own record against it (SPEC.md section 14). Keep the secret files private.
@@ -32,7 +34,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { anchorChecker, auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkDraws, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseCosignatureKey, parseVerifierKey, publicChains, recountStage, shardOf, tablePlanOf, usesBoundRecord, witnessedTimes } from '../src/index.ts'
+import { anchorChecker, auditReceivedTree, chainShardPath, chainSlot, checkBoundRecord, checkDraws, checkReceipts, checkReceivedStage, checkRegistryHeads, checkTallyStage, deriveChainKey, fromHex, LOG_ORIGIN, parseCosignatureKey, parseVerifierKey, publicChains, recountStage, shardOf, tablePlanOf, usesBoundRecord, witnessedTimes, stageProgress, type StageProof } from '../src/index.ts'
 import { httpFetcher, readLog } from '../src/tiles.ts'
 
 const { positionals, values } = parseArgs({
@@ -43,8 +45,8 @@ const { positionals, values } = parseArgs({
   },
 })
 const command = positionals[0]
-if (!command || !values.base || !values.key || !['log', 'recount', 'received', 'check', 'tally', 'anchors', 'receipts'].includes(command)) {
-  console.error('usage: record-verify <log|recount|received|check|tally|anchors|receipts> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
+if (!command || !values.base || !values.key || !['log', 'stages', 'recount', 'received', 'check', 'tally', 'anchors', 'receipts'].includes(command)) {
+  console.error('usage: record-verify <log|stages|recount|received|check|tally|anchors|receipts> --base <url> --key <verifier key> [--manifest <index>] [--origin <origin>] (see the file header)')
   process.exit(2)
 }
 
@@ -65,6 +67,19 @@ if (command === 'log') {
   const heads = await checkRegistryHeads(log.entries)
   for (const p of heads) console.log(`  error (#${p.index}): ${p.message}`)
   if (heads.length) process.exit(1)
+} else if (command === 'stages') {
+  const draws = await checkDraws(log.entries, { anchoredAt: anchors.anchoredAt })
+  const waits = { cutoff: 'for its cutoff', received: 'for what arrived to be committed to', tally: 'for its result' }
+  for (const s of stageProgress(log.entries, draws.stages)) {
+    const lock = s.stanceLockAt && Date.now() < Date.parse(s.stanceLockAt) ? `, collectives' choices until ${s.stanceLockAt}` : ''
+    const said = s.state === 'upcoming' ? `opens ${s.opensAt}`
+      : s.state === 'open' ? `open until ${s.closesAt}${lock}`
+      : s.state === 'counted' || s.state === 'no-result' ? `${s.state === 'counted' ? 'counted' : 'no result'} (#${s.entries.tally})`
+      : `closed ${s.waitingHours} hours ago, waiting ${waits[s.state]}`
+    console.log(`#${s.manifest} ${s.title} · ${s.stage}: ${said}${s.proof ? `; ${proofState(s.proof)}` : ''}`)
+  }
+  for (const p of draws.problems) console.log(`Draws: error: ${p}`)
+  process.exit(draws.problems.length ? 1 : 0)
 } else if (command === 'tally') {
   const { tally, issues } = checkTallyStage(log.entries, manifestIndex())
   for (const i of issues) console.log(`  ${i.severity}${i.entry !== undefined ? ` (#${i.entry})` : ''}: ${i.message}`)
@@ -108,7 +123,7 @@ if (command === 'log') {
   } finally { rmSync(dir, { recursive: true }) }
   if (!results.length) console.log('No stage has a tally entry yet.')
   for (const r of results) {
-    const waiting = r.proof && { 'awaiting-draw': 'not proven: no draw has taken it yet', 'passed-over': 'not proven: its draw didn\'t pick it', due: `not proven yet: due by ${r.proof.dueBy}`, missed: 'NOT proven in time', published: 'its proof is incomplete' }[r.proof.state]
+    const waiting = r.proof && proofState(r.proof)
     console.log(`Stage ${r.manifest}: ${r.problems.length ? 'its receipts do NOT show its result' : r.proven ? 'its receipts hold, and show its result' : waiting}.`)
     for (const p of r.problems) console.log(`  error: ${p}`)
     for (const n of r.notes) console.log(`  note: ${n}`)
@@ -168,6 +183,14 @@ if (command === 'log') {
   console.log('Published tally matches the recount:', r.tallyMatches === null ? 'no tally yet' : r.tallyMatches)
   for (const i of r.issues) console.log(`  ${i.severity}${i.entry !== undefined ? ` (#${i.entry})` : ''}: ${i.message}`)
   process.exit(r.issues.some((i) => i.severity === 'error') ? 1 : 0)
+}
+
+/** Where a proof stands, before its receipts are looked at. */
+function proofState(p: StageProof): string {
+  return {
+    'awaiting-draw': 'not proven: no draw has taken it yet', 'passed-over': 'not proven: its draw didn\'t pick it', due: `not proven yet: due by ${p.dueBy}`,
+    missed: 'NOT proven in time', published: command === 'stages' ? 'its proof is published' : 'its proof is incomplete',
+  }[p.state]
 }
 
 function manifestIndex(): number {

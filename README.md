@@ -49,6 +49,7 @@ console.log(result.totals, result.tallyMatches, result.issues)
 
 ```bash
 npx record-verify log     --base <tiles URL> --key <log verifier key>
+npx record-verify stages  --base <tiles URL> --key <log verifier key>
 npx record-verify recount --base <tiles URL> --key <log verifier key> --manifest <leaf index>
 npx record-verify received --base <tiles URL> --key <log verifier key> --manifest <leaf index> --audit
 npx record-verify check    --base <tiles URL> --key <log verifier key> --manifest <leaf index> --record <file> --label-secret-file <file>

@@ -84,3 +84,4 @@ export {
   type AggregationJournal, type DelegationFacts, type PublishJournal, type SelectionFacts, type SelectionJournal, type SelectionPoint,
 } from './proofs.ts'
 export { checkReceipts, type ReceiptChecks, type StageReceipts } from './receipts.ts'
+export { stageProgress, type StageProgress } from './progress.ts'
