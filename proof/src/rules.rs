@@ -28,6 +28,8 @@ pub struct Settings {
     pub coer_t: i64,
     pub coer_t_max: i64,
     pub r_ext: i64,
+    /// The extension from a tick on, in place of `r_ext`: (tick, extension). `(i64::MAX, 0)`: one value throughout.
+    pub r_ext_next: (i64, i64),
     pub deleg: bool,
 }
 impl Settings {
@@ -43,8 +45,14 @@ impl Settings {
         coer_t: 24,
         coer_t_max: 48,
         r_ext: 1,
+        r_ext_next: (500_400, 24), // 1 February 2027, 00:00 UTC
         deleg: false,
     };
+    /// Hours without the registry that a stage's clock gives back, for an outage in the hour `now`.
+    fn extension(&self, now: i64) -> i64 {
+        let (from, ticks) = self.r_ext_next;
+        if now >= from { ticks } else { self.r_ext }
+    }
 }
 /// A bill stays in its accounts this many ticks after it closes.
 const KEEP_CLOSED: i64 = 30 * 24;
@@ -804,10 +812,11 @@ impl Account {
             self.ct = 0;
         }
         if down {
+            let ext = cfg.extension(now);
             for b in self.bills.iter_mut().filter(|b| b.is_open(now)) {
                 b.rb += 1;
-                b.nores |= b.lt(now) + 1 >= b.len - cfg.final_lead - cfg.tw && b.rb > cfg.r_ext;
-                if b.rb <= cfg.r_ext {
+                b.nores |= b.lt(now) + 1 >= b.len - cfg.final_lead - cfg.tw && b.rb > ext;
+                if b.rb <= ext {
                     b.ex += 1;
                 }
             }

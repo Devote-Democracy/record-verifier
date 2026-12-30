@@ -203,6 +203,7 @@ fn every_step_of_every_history_leaves_the_references_state() {
             coer_t: c[7],
             coer_t_max: c[8],
             r_ext: c[9],
+            r_ext_next: if c.len() > 11 { (c[11], c[12]) } else { (i64::MAX, 0) },
             deleg: c[10] == 1,
         };
         // every fourth history runs on production's hours

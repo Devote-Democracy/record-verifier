@@ -1,6 +1,6 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 29**, 2026-12-29. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 31**, 2026-12-30. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
@@ -1010,6 +1010,9 @@ Its members:
 - `stage` is the stage's number in its bill, as the log counts it, and a checker compares it with the manifest's place among the bill's manifests.
   `opens` and `closes` are whole hours since 1970, from the log, and MUST be the manifest's. `held` is how many hours the stage stayed open past `closes`
   because the registry was down in it. It isn't on the record otherwise, so a checker shows it when it isn't 0.
+  A stage's clock gives back the hours the registry was down in it, up to its **extension**: 1 hour, and 24 from 2027-02-01T00:00:00Z (hour 500400, by the
+  hour the registry was down in). `result: none` means it was down for more hours than that, and the first hour too many, or
+  one after it, was in the stage's last 96.
 - `beacon` is the stage's (section 16). The program takes T from it.
 - **The log is the published one.** `heads` is over the list of the record's `registry` heads (section 19) that the program passed after `from.head`, in order, the
   last being `to.head`. The checker computes it from the record. `to.head` is a head at or after the stage's close. Entries after the
@@ -1726,6 +1729,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 31 (2026-12-30):** from 2027-02-01T00:00:00Z a stage's clock gives back up to 24 hours the registry was down for, not one (15.14). No format
+  change, and earlier hours replay as they did. A new `selection` program; receipts by the one before it still check (15.7).
 - **Draft 30 (2026-12-29):** a stage that closes while nobody is enrolled has a result and a proof like any other (15.14); before, the replay never saw it
   close. No entry's form and no journal's form changes. The `selection` program does, and so does the hash of the accounts it goes on from; no stage has published a
   receipt.

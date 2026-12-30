@@ -1,3 +1,4 @@
 # Programs the record used before those in IMAGE_IDS, whose receipts still count: <statement> <image id> <commit>, one to a line. The commit's
 # source builds the program: `git checkout <commit>`, then `./programs.sh check` in proof/. When the programs change, the old ids are added
 # here, unless a fault was found in one: its receipts then no longer check, on purpose.
+selection be6aeb9e22db857b8589926d0c3fbc849c3ba9588bde30999993c4de456d141e bba714faca47a9a19156e127a5a2dd5bd83e6106
