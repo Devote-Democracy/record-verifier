@@ -1,0 +1,56 @@
+diff -ru a/src/host/server/exec/syscall/mod.rs b/src/host/server/exec/syscall/mod.rs
+--- a/src/host/server/exec/syscall/mod.rs	2026-12-30 13:16:45
++++ b/src/host/server/exec/syscall/mod.rs	2026-12-30 13:16:45
+@@ -178,7 +178,7 @@
+             .with_syscall(SYS_LOG, SysLog)
+             .with_syscall(SYS_PANIC, SysPanic)
+             .with_syscall(SYS_PIPE, SysPipe::default())
+-            .with_syscall(SYS_RANDOM, SysRandom)
++            .with_syscall(SYS_RANDOM, SysRandom::new(env.env_vars.get("RANDOM_SEED").cloned()))
+             .with_syscall(SYS_READ, SysRead)
+             .with_syscall(SYS_VERIFY_INTEGRITY, SysVerify)
+             .with_syscall(SYS_VERIFY_INTEGRITY2, SysVerify2)
+diff -ru a/src/host/server/exec/syscall/random.rs b/src/host/server/exec/syscall/random.rs
+--- a/src/host/server/exec/syscall/random.rs	2026-12-30 13:16:45
++++ b/src/host/server/exec/syscall/random.rs	2026-12-30 13:16:45
+@@ -16,8 +16,21 @@
+ use risc0_zkvm_platform::WORD_SIZE;
+ 
+ use super::{Syscall, SyscallContext};
++use crate::sha::Digestible;
+ 
+-pub(crate) struct SysRandom;
++/// With a seed, every run gets the same numbers: a run that is broken off can be run again to where it was.
++#[derive(Default)]
++pub(crate) struct SysRandom {
++    seed: Option<String>,
++    calls: u64,
++}
++
++impl SysRandom {
++    pub(crate) fn new(seed: Option<String>) -> Self {
++        Self { seed, calls: 0 }
++    }
++}
++
+ impl Syscall for SysRandom {
+     fn syscall(
+         &mut self,
+@@ -27,7 +40,16 @@
+     ) -> Result<(u32, u32)> {
+         tracing::debug!("SYS_RANDOM: {}", to_guest.len());
+         let mut rand_buf = vec![0u8; to_guest.len() * WORD_SIZE];
+-        rand::fill(rand_buf.as_mut_slice());
++        match &self.seed {
++            None => rand::fill(rand_buf.as_mut_slice()),
++            Some(seed) => {
++                for (i, block) in rand_buf.chunks_mut(32).enumerate() {
++                    let digest = format!("{seed} {} {i}", self.calls).as_bytes().digest();
++                    block.copy_from_slice(&digest.as_bytes()[..block.len()]);
++                }
++                self.calls += 1;
++            }
++        }
+         bytemuck::cast_slice_mut(to_guest).clone_from_slice(rand_buf.as_slice());
+         Ok(((to_guest.len() * WORD_SIZE) as u32, 0))
+     }
