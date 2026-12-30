@@ -1443,6 +1443,11 @@ there never can be: a direct vote overrides the instruction silently, a kill voi
 look sent. The record says the device sent this rule and these parts, and that they arrived unchanged. Under the Privacy
 shield, an instruction sent while the shield runs is covered, as a ballot is.
 
+**An instruction that didn't all leave.** Parts are sent over some hours, so a stage can close with some still on the
+device. Such an instruction never takes effect (17.3) and its record reads **fail** through no fault of the log's. A
+device that knows it holds unsent parts for a stage SHOULD say that instead of the verdict, and SHOULD offer to send the
+instruction again at the next stage that can carry it. A part sent with no answer is recorded as sent.
+
 ### 17.8 The tally (`prio3-bound-v2`)
 
 `prio3-bound-v1` (section 15) with these changes:
@@ -1521,6 +1526,11 @@ the id and answers, after the same delay every time,
 padded with spaces to 256 bytes: the key once V's clock has reached the day's 00:00 UTC, otherwise `null`, whether the
 id is unknown or its day hasn't come. The answer never says which, or when the day is. The phone opens `sealedRecord`
 with the key and reads it as in 14.7.
+
+**While V holds a record** the device shows what it would show had that ballot not been cast, for the stage and for the
+delegation record alike: a line missing beside a covered ballot would give it away. V's last day for a stage is at most
+its `closesAt` + 181 days. After it, a record V still answers `null` for belongs to a ballot that never reached V, and the
+device reads the stage without it (14.7, a ballot sent without a receipt).
 
 **V's clock** is its own, never the requester's. A deployment that runs V in an attested instance SHOULD take it from
 drand rounds it verifies (section 16's network), so the host can delay a release but never bring it forward.
