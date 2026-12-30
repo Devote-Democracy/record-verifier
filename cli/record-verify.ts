@@ -3,7 +3,7 @@
  * record-verify: check the Devote Public Record from the command line.
  *
  *   record-verify log      --base <url> --key <verifier key>
- *   record-verify stages   --base <url> --key <verifier key>
+ *   record-verify stages   --base <url> --key <verifier key> [--json]
  *   record-verify recount  --base <url> --key <verifier key> --manifest <leaf index>
  *   record-verify received --base <url> --key <verifier key> --manifest <leaf index> [--audit]
  *   record-verify check    --base <url> --key <verifier key> --manifest <leaf index> --record <file>
@@ -12,7 +12,7 @@
  *   record-verify anchors  --base <url> --key <verifier key>
  *   record-verify receipts --base <url> --key <verifier key> --prover <path to count_prover> [--manifest <leaf index>] [--witness <witness key>]
  *
- * stages says where each vote is up to: open, closed and waiting for which entry, or its result and whether that is proven yet.
+ * stages says where each vote is up to: open, closed and waiting for which entry, or its result and whether that is proven yet; with --json, for a program.
  * recount is for reveal-and-count-v1 stages. A bound-record stage publishes nothing per ballot:
  * received checks its rules (and with --audit fetches every shard and checks it against the root),
  * and check reads your own record against it (SPEC.md section 14). Keep the secret files private.
@@ -42,6 +42,7 @@ const { positionals, values } = parseArgs({
   options: {
     base: { type: 'string' }, key: { type: 'string' }, manifest: { type: 'string' }, origin: { type: 'string' }, audit: { type: 'boolean' },
     record: { type: 'string' }, 'label-secret-file': { type: 'string' }, 'chain-key-file': { type: 'string' }, 'device-epoch': { type: 'string' }, prover: { type: 'string' }, witness: { type: 'string' },
+    json: { type: 'boolean' },
   },
 })
 const command = positionals[0]
@@ -70,7 +71,12 @@ if (command === 'log') {
 } else if (command === 'stages') {
   const draws = await checkDraws(log.entries, { anchoredAt: anchors.anchoredAt })
   const waits = { cutoff: 'for its cutoff', received: 'for what arrived to be committed to', tally: 'for its result' }
-  for (const s of stageProgress(log.entries, draws.stages)) {
+  const progress = stageProgress(log.entries, draws.stages)
+  if (values.json) {
+    console.log(JSON.stringify(progress))
+    process.exit(draws.problems.length ? 1 : 0)
+  }
+  for (const s of progress) {
     const lock = s.stanceLockAt && Date.now() < Date.parse(s.stanceLockAt) ? `, collectives' choices until ${s.stanceLockAt}` : ''
     const said = s.state === 'upcoming' ? `opens ${s.opensAt}`
       : s.state === 'open' ? `open until ${s.closesAt}${lock}`
