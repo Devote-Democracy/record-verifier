@@ -1,6 +1,6 @@
 # The Devote Public Record: format and verification, version 1
 
-Status: **draft 31**, 2026-12-30. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
+Status: **draft 32**, 2026-12-31. Draft 3 added the bound record (`bound-record-v1`, section 14) for new
 stages; draft 4 added its tally (`prio3-bound-v1`, section 15), pending the external cryptography review;
 draft 5 added the ballot halves the phone sends A and B (15.9); draft 6 pads them to one size per stage and
 adds Intake's sealed ballot and receipt (15.10); draft 7 adds the hidden cutoff (`hidden-cutoff-v1`, section 16), which
@@ -889,10 +889,18 @@ and sealed with `hpke-xwing-v1` to Intake's key with `info = "devote-record/inta
 `aad`. What the phone sends is `enc || ct`, exactly `1120 + blobSize + 16` bytes. Every blob of a stage has
 this size, so neither the relay nor Intake learns anything from a length. Stages with plans of different sizes
 can have different blob sizes, which the relay sees; the stage opener keeps stages that are open together in
-one size where it can. `kind` is `ballot`; other kinds (test ballots, cover traffic) come with their features,
+one size where it can. `kind` is `ballot`; other kinds (test ballots) come with their features,
 at the same size. A stage that declares `release-v1` (section 18) adds a third member, `"r": { "enc": <b64u>, "ct": <b64u> }`,
 the V part, and its N counts the V part's sealed length too; Intake holds it and passes it to V in its batches, like the
 halves. A stage that declares `app-builds-v1` (section 20) adds `"build": <leaf index>`, the phone's own `appBuild` entry.
+
+**Decoys.** An instruction leaves as a set of blobs (17.3), a ballot as one, so whoever sees a phone's requests could tell them apart. A phone MAY
+send decoys after a ballot, so that both leave as the same number of blobs. A decoy is a blob of the ballot's stage like any other: `kind` `ballot`, the same
+members and sizes, `r` and `build` included where the stage has them. Its halves, and its V part, are zero bytes of the padded size, sealed with
+`hpke-xwing-v1` to the keys of A, B and V with
+`info = "devote-record/decoy/v1" || 0x00` and empty `aad`: that is no role's `info`, so they open for nobody, and A, B and V drop them as they drop
+Intake's padding. They MUST be sealed that way and never be random bytes: an encapsulated key isn't uniformly random, and Intake could tell.
+A decoy carries no signature and nothing about the voter, and no role is told how many there were.
 
 **Intake's checks.** Intake opens the blob, reads its manifest, and refuses it unless the stage is accepting
 ballots, the plaintext is exactly the stage's `blobSize` with zero padding, the JSON is canonical with exactly
@@ -1745,6 +1753,8 @@ ladders are `GB_LADDERS` in code (`src/manifest_bound.ts`), values and parents, 
 
 ## Changelog
 
+- **Draft 32 (2026-12-31):** decoys (15.10): what a phone may send after a ballot so that a ballot and an instruction leave alike. No entry's form changes, and
+  no role does anything it didn't.
 - **Draft 31 (2026-12-30):** from 2027-02-01T00:00:00Z a stage's clock gives back up to 24 hours the registry was down for, not one (15.14). No format
   change, and earlier hours replay as they did. A new `selection` program; receipts by the one before it still check (15.7).
 - **Draft 30 (2026-12-29):** a stage that closes while nobody is enrolled has a result and a proof like any other (15.14); before, the replay never saw it

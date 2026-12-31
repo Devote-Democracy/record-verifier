@@ -23,8 +23,11 @@ export const AEAD_TAG_SIZE = 16
 /** HPKE `info` for sealing a blob to Intake: "devote-record/intake/v1" || 0x00. */
 export const INTAKE_INFO = domain('intake')
 
+/** HPKE `info` for a decoy's halves and V part (15.10): "devote-record/decoy/v1" || 0x00. No role opens with it, so nobody can. */
+export const DECOY_INFO = domain('decoy')
+
 export type SealedWire = { enc: string; ct: string }
-/** The blob's plaintext before padding. `kind` is "ballot"; other kinds come with their features, at the same size. */
+/** The blob's plaintext before padding. `kind` is "ballot"; other kinds come with their features, at the same size. A decoy is a "ballot" too. */
 export type IntakeBlob = { v: 1; kind: 'ballot'; manifest: number; a: SealedWire; b: SealedWire; r?: SealedWire; build?: number }
 
 /** A sealed half's length on the wire: X-Wing's `enc`, then the padded half and the tag. */

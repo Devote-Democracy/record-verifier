@@ -7,7 +7,8 @@ import { toBase64Url } from '../src/bytes.ts'
 import { canonicalize, utf8 } from '../src/canonical.ts'
 import { commitment, type Commitments } from '../src/commitment.ts'
 import { arriveA, arriveB, ballotSigPayload, deviceIdOf, encodeHalf, halfInfo, halfSize, makeHalves, padHalf, padTo, parseHalf, unpad, type HalfA } from '../src/halves.ts'
-import { blobSize, encodeBlob, parseBlob, sealedHalfSize, verifyIntakeReceipt, intakeReceiptPayload, blobHash, intakeKeyId, blobManifest, XWING_ENC_SIZE } from '../src/intake.ts'
+import { blobSize, encodeBlob, parseBlob, sealedHalfSize, verifyIntakeReceipt, intakeReceiptPayload, blobHash, intakeKeyId, blobManifest, DECOY_INFO, INTAKE_INFO, XWING_ENC_SIZE } from '../src/intake.ts'
+import { releaseSealInfo } from '../src/release.ts'
 import { castShares, type TablePlan } from '../src/tally.ts'
 
 const M = 7
@@ -98,6 +99,11 @@ test('a moved share: signed, so A still has the ballot, but its shares fail', as
   assert.equal(r.kind === 'ok' && r.sharesOk, false)
   const rb = await arriveB(plan, M, padHalf(plan, { ...b, tables: { totals: b.tables.totals! } }))
   assert.equal(rb.kind === 'ok' && rb.sharesOk, false, 'a missing table')
+})
+
+test('a decoy\'s info is its own: no half, V part or blob is sealed under it (SPEC 15.10)', () => {
+  assert.equal(new TextDecoder().decode(DECOY_INFO), 'devote-record/decoy/v1\0')
+  for (const other of [halfInfo('a', M), halfInfo('b', M), releaseSealInfo(M), INTAKE_INFO]) assert.notDeepEqual(DECOY_INFO, other)
 })
 
 test('HPKE info names the role and the stage', () => {

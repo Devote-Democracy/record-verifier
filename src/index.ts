@@ -46,7 +46,7 @@ export {
 } from './halves.ts'
 export { parseHalfA2, arriveA2, toHalfA2, makePartSet, type HalfA2, type HalfPart, type ArrivalA2 } from './parts.ts'
 export {
-  XWING_ENC_SIZE, AEAD_TAG_SIZE, INTAKE_INFO, sealedHalfSize, blobSize, wireSize, encodeBlob, blobManifest, parseBlob,
+  XWING_ENC_SIZE, AEAD_TAG_SIZE, INTAKE_INFO, DECOY_INFO, sealedHalfSize, blobSize, wireSize, encodeBlob, blobManifest, parseBlob,
   intakeReceiptPayload, blobHash, intakeKeyId, verifyIntakeReceipt, sealedReleaseSize,
   type SealedWire, type IntakeBlob, type IntakeReceipt,
 } from './intake.ts'
